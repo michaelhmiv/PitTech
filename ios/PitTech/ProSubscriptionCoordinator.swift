@@ -32,12 +32,18 @@ enum ProProductState: Equatable, Sendable {
     private let ownerIdProvider: () -> String?
     private let initialEnvironment: SubscriptionEnvironment
     private let now: () -> Date
+    private let statusWaitDuration: Duration
     let accountsEnabled: Bool
     private let cacheStore: ProCacheStore
     private let onEntitlement: (AdEntitlementState) -> Void
 
     private(set) var cache: SubscriptionEntitlementCache?
     private(set) var signedIn = false
+    /// True once the verified entitlement has stayed `.unknown` for the
+    /// whole bounded status wait, so the gate host falls back to the
+    /// paywall instead of leaving the loading state up indefinitely.
+    private(set) var statusWaitElapsed = false
+    private var statusWaitTask: Task<Void, Never>?
     private(set) var productState = ProProductState.idle
     private(set) var purchaseState = ProPurchaseState.idle
     private(set) var notice: String?
@@ -70,6 +76,7 @@ enum ProProductState: Equatable, Sendable {
         cacheStore: ProCacheStore = ProCacheStore(),
         initialEnvironment: SubscriptionEnvironment = NativeOnlineConfiguration.current.sandbox ? .sandbox : .production,
         now: @escaping () -> Date = Date.init,
+        statusWaitDuration: Duration = .seconds(10),
         onEntitlement: @escaping (AdEntitlementState) -> Void = { _ in }
     ) {
         self.store = store
@@ -78,6 +85,7 @@ enum ProProductState: Equatable, Sendable {
         self.ownerIdProvider = ownerIdProvider
         self.initialEnvironment = initialEnvironment
         self.now = now
+        self.statusWaitDuration = statusWaitDuration
         self.readEnvironment = initialEnvironment
         self.accountsEnabled = accountsEnabled
         self.cacheStore = cacheStore
@@ -107,6 +115,7 @@ enum ProProductState: Equatable, Sendable {
         started = true
         Task { await loadProduct() }
         Task { await refresh() }
+        armStatusWait()
         updateTask = Task { [weak self] in
             guard let self else { return }
             for await transaction in self.store.updates() {
@@ -118,6 +127,41 @@ enum ProProductState: Equatable, Sendable {
     func stop() {
         updateTask?.cancel()
         updateTask = nil
+        statusWaitTask?.cancel()
+        statusWaitTask = nil
+    }
+
+    // MARK: - Bounded status wait (issue #327)
+
+    /// Arms the one-shot wait that bounds the Pro sheet's neutral loading
+    /// state. If the verified entitlement is still `.unknown` when the wait
+    /// elapses — the refresh failed, hung, or landed an unverified record —
+    /// `statusWaitElapsed` flips and the gate host lands on the paywall,
+    /// which carries its own re-check actions, instead of spinning on
+    /// "Checking PitTech Pro status…" forever. A verified cache landing
+    /// stands the wait down (see `apply`). The wait is deliberately not
+    /// reset by owner synchronization: that runs inside every refresh, and
+    /// cancelling there would disarm the bound in exactly the flow it
+    /// exists for.
+    private func armStatusWait() {
+        guard entitlement == .unknown, !statusWaitElapsed, statusWaitTask == nil else { return }
+        statusWaitTask = Task { [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: self.statusWaitDuration)
+            // A cancelled wait was already stood down by resetStatusWait or
+            // stop; it must not clear a newer wait's slot on its way out.
+            if Task.isCancelled { return }
+            self.statusWaitTask = nil
+            if self.entitlement == .unknown {
+                self.statusWaitElapsed = true
+            }
+        }
+    }
+
+    private func resetStatusWait() {
+        statusWaitTask?.cancel()
+        statusWaitTask = nil
+        statusWaitElapsed = false
     }
 
     // MARK: - Paywall presentation (explicit taps only)
@@ -130,6 +174,7 @@ enum ProProductState: Equatable, Sendable {
         presentedEntry = entry
         ProPaywallPresentation.record(entry)
         Task { await refresh() }
+        armStatusWait()
     }
 
     func closePaywall() {
@@ -316,6 +361,9 @@ enum ProProductState: Equatable, Sendable {
 
     private func apply(cache: SubscriptionEntitlementCache, ownerId: String) {
         precondition(ownerId == currentOwner)
+        // A landed verified cache resolves the entitlement one way or the
+        // other; the bounded status wait only governs an unresolved one.
+        if cache.entitlement(now: now()) != .unknown { resetStatusWait() }
         readEnvironment = SubscriptionEnvironment(rawValue: cache.environment) ?? initialEnvironment
         cacheRevision += 1
         // PL-17: the entitlement landing after a pending purchase re-offers
