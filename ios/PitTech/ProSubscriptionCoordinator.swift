@@ -115,7 +115,6 @@ enum ProProductState: Equatable, Sendable {
         started = true
         Task { await loadProduct() }
         Task { await refresh() }
-        armStatusWait()
         updateTask = Task { [weak self] in
             guard let self else { return }
             for await transaction in self.store.updates() {
@@ -134,15 +133,16 @@ enum ProProductState: Equatable, Sendable {
     // MARK: - Bounded status wait (issue #327)
 
     /// Arms the one-shot wait that bounds the Pro sheet's neutral loading
-    /// state. If the verified entitlement is still `.unknown` when the wait
-    /// elapses — the refresh failed, hung, or landed an unverified record —
-    /// `statusWaitElapsed` flips and the gate host lands on the paywall,
-    /// which carries its own re-check actions, instead of spinning on
-    /// "Checking PitTech Pro status…" forever. A verified cache landing
-    /// stands the wait down (see `apply`). The wait is deliberately not
-    /// reset by owner synchronization: that runs inside every refresh, and
-    /// cancelling there would disarm the bound in exactly the flow it
-    /// exists for.
+    /// state, called from `openPro` so the bound is measured from the
+    /// presentation it governs. If the verified entitlement is still
+    /// `.unknown` when the wait elapses — the refresh failed, hung, or
+    /// landed an unverified record — `statusWaitElapsed` flips and the
+    /// gate host lands on the paywall, which carries its own re-check
+    /// actions, instead of spinning on "Checking PitTech Pro status…"
+    /// forever. A verified cache landing stands the wait down (see
+    /// `apply`). The wait is deliberately not reset by owner
+    /// synchronization: that runs inside every refresh, and cancelling
+    /// there would disarm the bound in exactly the flow it exists for.
     private func armStatusWait() {
         guard entitlement == .unknown, !statusWaitElapsed, statusWaitTask == nil else { return }
         statusWaitTask = Task { [weak self] in
@@ -174,7 +174,14 @@ enum ProProductState: Equatable, Sendable {
         presentedEntry = entry
         ProPaywallPresentation.record(entry)
         Task { await refresh() }
-        armStatusWait()
+        if entitlement == .unknown {
+            // Each presentation gets its own bounded wait, measured from
+            // this open. Arming at app start instead would let the wait
+            // lapse before the sheet is ever opened, skipping the loading
+            // state entirely and flashing the paywall at entitled users.
+            resetStatusWait()
+            armStatusWait()
+        }
     }
 
     func closePaywall() {

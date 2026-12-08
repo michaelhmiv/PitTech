@@ -179,7 +179,7 @@ import XCTest
         let api = FakeAPI()
         api.entitlementState = "unknown"
         let (coordinator, _, _) = makeCoordinator(api: api, statusWaitDuration: .milliseconds(200))
-        coordinator.start()
+        coordinator.openPro(.more)
         // The refresh lands an unverified "unknown" record, so the
         // entitlement never resolves; the bounded wait must still land
         // the gate on a definite state instead of loading forever.
@@ -201,7 +201,7 @@ import XCTest
         let api = FakeAPI()
         api.entitlementState = "active"
         let (coordinator, _, _) = makeCoordinator(api: api, statusWaitDuration: .milliseconds(200))
-        coordinator.start()
+        coordinator.openPro(.more)
         let deadline = Date().addingTimeInterval(5)
         while coordinator.entitlement != .entitled, Date() < deadline {
             try await Task.sleep(nanoseconds: 50_000_000)
