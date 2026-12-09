@@ -268,14 +268,19 @@ final class ProPersonalUITests: XCTestCase {
         }
     }
 
-    func testUnknownEntitlementShowsNeutralLoadingAtBothTextSizes() {
+    func testUnknownEntitlementShowsNeutralLoadingThenResolvesToThePaywallAtBothTextSizes() {
         for large in [false, true] {
             let app = launch(large: large)
             openEntry("pro-entry-curves", app: app)
             XCTAssertTrue(app.scrollViews["pro-loading"].waitForExistence(timeout: 10))
             XCTAssertFalse(app.scrollViews["pro-paywall"].exists)
             assertNoProSurface(app: app)
-            app.buttons["pro-close"].tap()
+            // Issue #327: the loading state is bounded. With the status
+            // still unknown, the gate resolves to the paywall instead of
+            // spinning on the loading state indefinitely.
+            XCTAssertTrue(app.scrollViews["pro-paywall"].waitForExistence(timeout: 30))
+            assertNoProSurface(app: app)
+            app.buttons["pro-paywall-close"].tap()
             app.terminate()
         }
     }

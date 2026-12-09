@@ -105,9 +105,13 @@ private let expiredServerStates: Set<String> = ["expired", "cancelled", "refunde
 
 /// - Entitled → the Pro view opens.
 /// - Not entitled → the contextual paywall with its preview.
-/// - Unknown/loading → a neutral loading state. Never a flash of the paywall
-///   for a previously entitled user (and never a flash of ads: the ad gate
-///   holds for previously entitled accounts while unknown).
+/// - Unknown/loading → a neutral loading state, but only for a bounded wait:
+///   never a flash of the paywall for a previously entitled user while
+///   verification is briefly in flight (and never a flash of ads: the ad
+///   gate holds for previously entitled accounts while unknown) — yet if
+///   the status stays unknown past the wait, the gate lands on the paywall
+///   instead of spinning forever (issue #327: App Review watched the
+///   loading state indefinitely and reported the plans never loaded).
 /// - Expired (verified ended states) → free fallback: local records, exported
 ///   files, and all free capabilities keep working; nothing is destroyed.
 /// Signed-out users see the paywall preview with a sign-in requirement; no
@@ -116,18 +120,20 @@ func proDestination(
     signedIn: Bool,
     entitlement: AdEntitlementState,
     serverState: String?,
-    previouslyEntitled: Bool
+    previouslyEntitled: Bool,
+    statusWaitElapsed: Bool = false
 ) -> ProDestination {
-    // previouslyEntitled intentionally does not change the destination: unknown
-    // is always neutral loading, so a previously entitled user never sees the
-    // paywall flash while verification is in flight. The parameter stays so call
-    // sites pass the real flag and tests pin both values to loading.
+    // previouslyEntitled intentionally does not change the destination: while
+    // the bounded wait runs, unknown is neutral loading for both values, so a
+    // previously entitled user never sees the paywall flash while verification
+    // is in flight. The parameter stays so call sites pass the real flag and
+    // tests pin both values.
     guard signedIn else { return .paywall }
     switch entitlement {
     case .entitled:
         return .pro
     case .unknown:
-        return .loading
+        return statusWaitElapsed ? .paywall : .loading
     case .notEntitled:
         if let serverState, expiredServerStates.contains(serverState) { return .expiredFallback }
         return .paywall

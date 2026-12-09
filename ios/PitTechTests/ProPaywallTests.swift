@@ -105,7 +105,7 @@ import XCTest
 
     private var reported: [AdEntitlementState] = []
 
-    private func makeCoordinator(store: FakeStore = FakeStore(), api: FakeAPI = FakeAPI(), token: String? = String(repeating: "A", count: 43)) -> (ProSubscriptionCoordinator, FakeStore, FakeAPI) {
+    private func makeCoordinator(store: FakeStore = FakeStore(), api: FakeAPI = FakeAPI(), token: String? = String(repeating: "A", count: 43), statusWaitDuration: Duration = .seconds(10)) -> (ProSubscriptionCoordinator, FakeStore, FakeAPI) {
         reported = []
         let coordinator = ProSubscriptionCoordinator(
             store: store,
@@ -114,6 +114,7 @@ import XCTest
             ownerIdProvider: { token == nil ? nil : "stub-account" },
             accountsEnabled: true,
             cacheStore: ProCacheStore(defaults: UserDefaults(suiteName: "ProPaywallTests-\(UUID().uuidString)")!),
+            statusWaitDuration: statusWaitDuration,
             onEntitlement: { [weak self] in self?.reported.append($0) }
         )
         return (coordinator, store, api)
@@ -155,6 +156,61 @@ import XCTest
         XCTAssertFalse(proShowsPurchaseOffer(entitlement: .entitled))
         XCTAssertTrue(proShowsPurchaseOffer(entitlement: .notEntitled))
         XCTAssertTrue(proShowsPurchaseOffer(entitlement: .unknown))
+    }
+
+    // MARK: - Bounded status wait (issue #327)
+
+    func testUnknownFallsBackToThePaywallOnceTheStatusWaitElapses() {
+        // While the bounded wait runs, unknown stays neutral loading for
+        // previously entitled and never-entitled users alike.
+        XCTAssertEqual(proDestination(signedIn: true, entitlement: .unknown, serverState: "unknown", previouslyEntitled: true, statusWaitElapsed: false), .loading)
+        XCTAssertEqual(proDestination(signedIn: true, entitlement: .unknown, serverState: "unknown", previouslyEntitled: false, statusWaitElapsed: false), .loading)
+        // Once the wait elapses with the status still unknown, the gate
+        // lands on the paywall instead of spinning indefinitely.
+        XCTAssertEqual(proDestination(signedIn: true, entitlement: .unknown, serverState: "unknown", previouslyEntitled: true, statusWaitElapsed: true), .paywall)
+        XCTAssertEqual(proDestination(signedIn: true, entitlement: .unknown, serverState: nil, previouslyEntitled: false, statusWaitElapsed: true), .paywall)
+        // The elapsed wait never changes a resolved state.
+        XCTAssertEqual(proDestination(signedIn: true, entitlement: .entitled, serverState: "active", previouslyEntitled: true, statusWaitElapsed: true), .pro)
+        XCTAssertEqual(proDestination(signedIn: true, entitlement: .notEntitled, serverState: "expired", previouslyEntitled: true, statusWaitElapsed: true), .expiredFallback)
+        XCTAssertEqual(proDestination(signedIn: false, entitlement: .unknown, serverState: nil, previouslyEntitled: false, statusWaitElapsed: true), .paywall)
+    }
+
+    func testStatusWaitResolvesTheGateWhenTheServerStaysUnknown() async throws {
+        let api = FakeAPI()
+        api.entitlementState = "unknown"
+        let (coordinator, _, _) = makeCoordinator(api: api, statusWaitDuration: .milliseconds(200))
+        coordinator.openPro(.more)
+        // The refresh lands an unverified "unknown" record, so the
+        // entitlement never resolves; the bounded wait must still land
+        // the gate on a definite state instead of loading forever.
+        let deadline = Date().addingTimeInterval(5)
+        while !coordinator.statusWaitElapsed, Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertTrue(coordinator.statusWaitElapsed)
+        XCTAssertTrue(coordinator.signedIn)
+        XCTAssertEqual(coordinator.entitlement, .unknown)
+        XCTAssertEqual(
+            proDestination(signedIn: coordinator.signedIn, entitlement: coordinator.entitlement, serverState: coordinator.serverState, previouslyEntitled: false, statusWaitElapsed: coordinator.statusWaitElapsed),
+            .paywall
+        )
+        coordinator.stop()
+    }
+
+    func testStatusWaitStandsDownWhenTheEntitlementResolves() async throws {
+        let api = FakeAPI()
+        api.entitlementState = "active"
+        let (coordinator, _, _) = makeCoordinator(api: api, statusWaitDuration: .milliseconds(200))
+        coordinator.openPro(.more)
+        let deadline = Date().addingTimeInterval(5)
+        while coordinator.entitlement != .entitled, Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(coordinator.entitlement, .entitled)
+        // Well past the wait: a resolved entitlement never trips the fallback.
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertFalse(coordinator.statusWaitElapsed)
+        coordinator.stop()
     }
 
     func testUnknownNeverFlashesPaywallOrAdsForPreviouslyEntitledUsers() async {

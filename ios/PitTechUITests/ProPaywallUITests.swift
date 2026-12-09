@@ -174,7 +174,7 @@ final class ProPaywallUITests: XCTestCase {
         }
     }
 
-    func testUnknownEntitlementShowsNeutralLoadingWithNoPaywallFlashAtBothTextSizes() {
+    func testUnknownEntitlementShowsNeutralLoadingThenResolvesToThePaywallAtBothTextSizes() {
         for large in [false, true] {
             let app = launch(large: large)
             app.tabBars.buttons["Insights"].tap()
@@ -183,7 +183,12 @@ final class ProPaywallUITests: XCTestCase {
             button.tap()
             XCTAssertTrue(app.scrollViews["pro-loading"].waitForExistence(timeout: 10))
             XCTAssertFalse(app.scrollViews["pro-paywall"].exists)
-            app.buttons["pro-close"].tap()
+            // Issue #327: the loading state is bounded — no paywall flash
+            // while the check is briefly in flight, but with the status
+            // still unknown the gate resolves to the paywall instead of
+            // spinning on the loading state indefinitely.
+            XCTAssertTrue(app.scrollViews["pro-paywall"].waitForExistence(timeout: 30))
+            closePaywall(app: app)
             app.terminate()
         }
     }

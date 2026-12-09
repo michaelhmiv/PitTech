@@ -301,6 +301,7 @@ jobs:
           IOS_DIST_CERT_ID: ${{ secrets.IOS_DIST_CERT_ID }}
           IOS_ADMOB_APP_ID: ${{ vars.IOS_ADMOB_APP_ID }}
           IOS_ADMOB_NATIVE_AD_UNIT_ID: ${{ vars.IOS_ADMOB_NATIVE_AD_UNIT_ID }}
+          PITTECH_PRO_MONTHLY_PRODUCT_ID: ${{ vars.PITTECH_PRO_MONTHLY_PRODUCT_ID }}
         run: |
           set -euo pipefail
           for secret_name in \
@@ -311,7 +312,8 @@ jobs:
             IOS_DIST_CERT_P12_PASSWORD \
             IOS_DIST_CERT_ID \
             IOS_ADMOB_APP_ID \
-            IOS_ADMOB_NATIVE_AD_UNIT_ID; do
+            IOS_ADMOB_NATIVE_AD_UNIT_ID \
+            PITTECH_PRO_MONTHLY_PRODUCT_ID; do
             if [[ -z "${!secret_name}" ]]; then
               echo "::error::Configure ${secret_name} in this repository's Actions secrets or variables before requesting an App Store build."
               exit 1
@@ -528,6 +530,7 @@ jobs:
         env:
           IOS_ADMOB_APP_ID: ${{ vars.IOS_ADMOB_APP_ID }}
           IOS_ADMOB_NATIVE_AD_UNIT_ID: ${{ vars.IOS_ADMOB_NATIVE_AD_UNIT_ID }}
+          PITTECH_PRO_MONTHLY_PRODUCT_ID: ${{ vars.PITTECH_PRO_MONTHLY_PRODUCT_ID }}
         run: >-
           xcodebuild archive
           -project ios/PitTech.xcodeproj
@@ -539,8 +542,35 @@ jobs:
           CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
           PITTECH_ADMOB_APP_ID="$IOS_ADMOB_APP_ID"
           PITTECH_NATIVE_AD_UNIT_ID="$IOS_ADMOB_NATIVE_AD_UNIT_ID"
+          PITTECH_PRO_PRODUCT_ID="$PITTECH_PRO_MONTHLY_PRODUCT_ID"
           CODE_SIGNING_KEYCHAIN="$PITTECH_KEYCHAIN_PATH"
           CODE_SIGNING_ALLOWED=YES
+
+      # Issue #327: build 691 shipped with an empty PITTECHProProductID
+      # because the archive step never supplied the owner-gated product ID,
+      # so the paywall could never load Pro plans and App Review rejected
+      # the build under 2.1(b). Fail here — before export and upload — if
+      # the archived app ever carries a missing or empty product ID again.
+      - name: Verify the archived app carries the Pro product ID
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, plistlib, sys
+          apps = glob.glob("build/PitTech.xcarchive/Products/Applications/*.app")
+          if len(apps) != 1:
+              print(f"::error::Expected exactly one archived app, found {len(apps)}.")
+              sys.exit(1)
+          with open(f"{apps[0]}/Info.plist", "rb") as handle:
+              info = plistlib.load(handle)
+          product_id = str(info.get("PITTECHProProductID") or "").strip()
+          if not product_id:
+              print("::error::The archived app's Info.plist has a missing or empty "
+                    "PITTECHProProductID, so the Pro paywall would ship unable to load "
+                    "plans (issue #327). Configure the PITTECH_PRO_MONTHLY_PRODUCT_ID "
+                    "repository variable.")
+              sys.exit(1)
+          print("The archived app carries a non-empty PITTECHProProductID.")
+          PY
 
       - name: Export and upload to App Store Connect
         env:

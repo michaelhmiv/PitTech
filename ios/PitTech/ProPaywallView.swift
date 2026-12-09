@@ -14,7 +14,8 @@ struct ProPaywallHost: View {
             signedIn: pro.signedIn,
             entitlement: pro.entitlement,
             serverState: pro.serverState,
-            previouslyEntitled: adsConsent.previouslyEntitled
+            previouslyEntitled: adsConsent.previouslyEntitled,
+            statusWaitElapsed: pro.statusWaitElapsed
         )
         Group {
             switch destination {
