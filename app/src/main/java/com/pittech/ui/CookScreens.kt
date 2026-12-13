@@ -392,7 +392,8 @@ internal fun PitTechApp(
                 isStartingCook = false
                 viewModel.consumeSetupPreview()
             },
-            onStartCook = viewModel::startCook,
+            viewModel = viewModel,
+            onStartCook = viewModel::startMonitoredCook,
             grillState = grillState,
             onGrill = { (context.applicationContext as com.pittech.PitTechApplication).grillMonitor.selectDevice(it) },
             onSampling = viewModel::configureGrillSampling,
@@ -932,7 +933,8 @@ private fun StartCookScreen(
     preferredTemperatureUnit: String,
     preferredWeightUnit: String,
     onBack: () -> Unit,
-    onStartCook: (NewCookDraft) -> Unit,
+    viewModel: CooksViewModel,
+    onStartCook: (NewCookDraft, String?, String?) -> Unit,
     grillState: com.pittech.devices.PolarisMonitorState,
     onGrill: (String) -> Unit,
     onSampling: (com.pittech.devices.GrillSamplingPolicy) -> Unit,
@@ -946,6 +948,13 @@ private fun StartCookScreen(
         mutableStateOf(initialDraft?.title ?: defaultCookName)
     }
     var recordGrill by rememberSaveable { mutableStateOf(false) }
+    val savedProfiles by viewModel.telemetry.store.profiles.collectAsStateWithLifecycle()
+    var profileId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deviceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var devicesOpen by remember { mutableStateOf(false) }
+    if (devicesOpen) FullScreenSurface(onDismiss = { devicesOpen = false }, title = "Devices", actions = {
+        TextButton({ devicesOpen = false }) { Text("Done") }
+    }) { TelemetryConnectionsScreen(viewModel, Modifier.weight(1f)) }
     var alreadyCooking by rememberSaveable { mutableStateOf(initialDraft?.alreadyCooking ?: false) }
     var foodOnTime by rememberSaveable { mutableLongStateOf(initialDraft?.foodOnAtUtcMillis ?: System.currentTimeMillis()) }
     var probe1 by rememberSaveable { mutableStateOf<String?>(null) }
@@ -971,7 +980,7 @@ private fun StartCookScreen(
     var outdoorTemperatureUnit by rememberSaveable { mutableStateOf(initialDraft?.outdoorTemperatureUnit ?: preferredTemperatureUnit) }
     var weather by rememberSaveable { mutableStateOf(initialDraft?.weatherNotes.orEmpty()) }
     var wind by rememberSaveable { mutableStateOf(initialDraft?.windNotes.orEmpty()) }
-    var moreCookDetails by rememberSaveable { mutableStateOf(false) }
+    var moreCookDetails by rememberSaveable { mutableStateOf(initialDraft != null) }
     val dishes = remember { mutableStateListOf<DishDraft>().apply { addAll(initialDraft?.dishes.orEmpty()) } }
     // PL-19: saved-recipe sources stay parallel to the dish list while it
     // is reviewed/edited here, so removing or adding a dish never attaches
@@ -1090,7 +1099,7 @@ private fun StartCookScreen(
                         Text(saveError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(bottom = 8.dp))
                     }
                     Button(
-                        onClick = { onStartCook(currentDraft()) },
+                        onClick = { onStartCook(currentDraft(), profileId, deviceId) },
                         enabled = !saving && CookEntryValidation.isOptionalPositiveNumberValid(setpoint),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("cook-save"),
                         shape = RoundedCornerShape(14.dp),
@@ -1167,8 +1176,21 @@ private fun StartCookScreen(
                 )
             }
 
-            if (BuildConfig.CONTROLLER_TESTING_ENABLED) StartGrillRecordingPanel(
-                grillState, recordGrill, { recordGrill = it }, dishes.mapIndexed { index, dish -> index.toString() to dish.name },
+            savedProfiles.forEach { profile ->
+                profile.sources.forEach { source ->
+                    val selected = profileId == profile.id && deviceId == source.deviceId
+                    OutlinedButton({
+                        profileId = if (selected) null else profile.id
+                        deviceId = if (selected) null else source.deviceId
+                        recordGrill = false
+                    }, Modifier.fillMaxWidth()) {
+                        Text((if (selected) "✓ Record with " else "Use ") + source.label)
+                    }
+                }
+            }
+            TextButton({ devicesOpen = true }) { Text("Connect or manage devices") }
+            if (BuildConfig.CONTROLLER_TESTING_ENABLED && grillState.authenticated) StartGrillRecordingPanel(
+                grillState, recordGrill, { recordGrill = it; if (it) { profileId = null; deviceId = null } }, dishes.mapIndexed { index, dish -> index.toString() to dish.name },
                 probe1, probe2, { probe1 = it }, { probe2 = it }, onGrill,
                 probe3, probe4, { probe3 = it }, { probe4 = it }, onSampling,
             )
@@ -1190,7 +1212,7 @@ private fun StartCookScreen(
                 )
             } else {
                 dishes.forEachIndexed { index, dish ->
-                    DishDraftCard(dish = dish, onRemove = { dishes.removeAt(index); if (dishRevisions.size == dishes.size + 1) dishRevisions.removeAt(index); if (dishAttemptSnapshots.size == dishes.size + 1) dishAttemptSnapshots.removeAt(index); probe1 = null; probe2 = null })
+                    DishDraftCard(dish = dish, onRemove = { dishes.removeAt(index); if (dishRevisions.size == dishes.size + 1) dishRevisions.removeAt(index); if (dishAttemptSnapshots.size == dishes.size + 1) dishAttemptSnapshots.removeAt(index); probe1 = null; probe2 = null; probe3 = null; probe4 = null })
                 }
                 OutlinedButton(
                     onClick = { showDishDialog = true },
@@ -1202,57 +1224,57 @@ private fun StartCookScreen(
                 }
             }
 
-            if (equipmentProfiles.isNotEmpty()) ChoiceField("Saved equipment", "Choose equipment", equipmentProfiles.map { it.name }) { name ->
-                equipmentProfiles.firstOrNull { it.name == name }?.let { profile -> smoker = profile.name; fuelType = profile.fuelType; woodBlend = profile.hopperBlend }
-            }
-            TurnInBoxedField("Smoker or grill (optional)") {
-                OutlinedTextField(
-                    value = smoker,
-                    onValueChange = { smoker = it },
-                    placeholder = { Text("Pit Boss Austin XL") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("cook-smoker"),
-                )
-            }
-            maintenanceNote?.let { Text(it, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodyMedium) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                TurnInBoxedField("Starting setpoint (optional)", modifier = Modifier.weight(1f)) {
-                    OutlinedTextField(
-                        value = setpoint,
-                        onValueChange = { setpoint = it },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        isError = !CookEntryValidation.isOptionalPositiveNumberValid(setpoint),
-                        supportingText = {
-                            if (!CookEntryValidation.isOptionalPositiveNumberValid(setpoint)) {
-                                Text("Enter a positive number, or leave it blank.")
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("cook-setpoint"),
-                    )
-                }
-                SimpleDropdownField(
-                    label = "Unit",
-                    value = setpointUnit,
-                    options = listOf("°F", "°C"),
-                    onSelect = { setpointUnit = it },
-                    testTag = "cook-setpoint-unit",
-                    modifier = Modifier.width(96.dp),
-                )
-            }
-            TurnInBoxedField("Cook notes (optional)") {
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    placeholder = { Text("Weather, timing, changes, or anything to remember") },
-                    minLines = 2,
-                    modifier = Modifier.fillMaxWidth().testTag("cook-notes"),
-                )
-            }
             TextButton(onClick = { moreCookDetails = !moreCookDetails }, modifier = Modifier.testTag("cook-more-details")) {
                 Text(if (moreCookDetails) "Hide more cook details" else "More cook details (optional)")
             }
             if (moreCookDetails) {
+                if (equipmentProfiles.isNotEmpty()) ChoiceField("Saved equipment", "Choose equipment", equipmentProfiles.map { it.name }) { name ->
+                    equipmentProfiles.firstOrNull { it.name == name }?.let { profile -> smoker = profile.name; fuelType = profile.fuelType; woodBlend = profile.hopperBlend }
+                }
+                TurnInBoxedField("Smoker or grill (optional)") {
+                    OutlinedTextField(
+                        value = smoker,
+                        onValueChange = { smoker = it },
+                        placeholder = { Text("Pit Boss Austin XL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("cook-smoker"),
+                    )
+                }
+                maintenanceNote?.let { Text(it, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodyMedium) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                    TurnInBoxedField("Starting setpoint (optional)", modifier = Modifier.weight(1f)) {
+                        OutlinedTextField(
+                            value = setpoint,
+                            onValueChange = { setpoint = it },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            isError = !CookEntryValidation.isOptionalPositiveNumberValid(setpoint),
+                            supportingText = {
+                                if (!CookEntryValidation.isOptionalPositiveNumberValid(setpoint)) {
+                                    Text("Enter a positive number, or leave it blank.")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("cook-setpoint"),
+                        )
+                    }
+                    SimpleDropdownField(
+                        label = "Unit",
+                        value = setpointUnit,
+                        options = listOf("°F", "°C"),
+                        onSelect = { setpointUnit = it },
+                        testTag = "cook-setpoint-unit",
+                        modifier = Modifier.width(96.dp),
+                    )
+                }
+                TurnInBoxedField("Cook notes (optional)") {
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = { notes = it },
+                        placeholder = { Text("Weather, timing, changes, or anything to remember") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth().testTag("cook-notes"),
+                    )
+                }
                 OutlinedTextField(fuelType, { fuelType = it }, label = { Text("Fuel type") }, placeholder = { Text("Wood pellets, charcoal, splits") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("cook-fuel"))
                 OutlinedTextField(woodBlend, { woodBlend = it }, label = { Text("Wood or pellet blend") }, placeholder = { Text("Hickory and apple") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("cook-wood-blend"))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

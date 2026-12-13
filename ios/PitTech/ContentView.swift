@@ -652,29 +652,23 @@ struct StartCookSheet: View {
                     }.disabled(newDishName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("cook-add-dish")
                 }
-                Section("Smoker") {
-                    TextField("Smoker or grill (optional)", text: $setup.smokerName).accessibilityIdentifier("cook-smoker")
-                }
-                Section("Starting setpoint") {
-                    TextField("Starting setpoint (optional)", text: $setup.setpointText)
-                        .keyboardType(.decimalPad).accessibilityIdentifier("cook-setpoint")
-                    Picker("Unit", selection: $setup.setpointUnit) {
-                        Text("°F").tag("°F"); Text("°C").tag("°C")
-                    }.pickerStyle(.segmented)
-                }
-                Section("Cook notes") {
-                    TextField("Cook notes (optional)", text: $setup.notes, axis: .vertical).accessibilityIdentifier("cook-notes")
-                }
-                Section("More cook details") {
-                    TextField("Fuel type", text: $setup.fuelType).accessibilityIdentifier("cook-fuel")
-                    TextField("Wood or pellet blend", text: $setup.woodBlend).accessibilityIdentifier("cook-wood-blend")
-                    TextField("Outdoor temperature", text: $setup.outdoorTemperatureText)
-                        .keyboardType(.decimalPad).accessibilityIdentifier("cook-outdoor-temperature")
-                    Picker("Outdoor unit", selection: $setup.outdoorTemperatureUnit) {
-                        Text("°F").tag("°F"); Text("°C").tag("°C")
-                    }.pickerStyle(.segmented)
-                    TextField("Weather", text: $setup.weather).accessibilityIdentifier("cook-weather")
-                    TextField("Wind or exposure", text: $setup.wind).accessibilityIdentifier("cook-wind")
+                DisclosureGroup("Additional details") {
+                        TextField("Smoker or grill (optional)", text: $setup.smokerName).accessibilityIdentifier("cook-smoker")
+                        TextField("Starting setpoint (optional)", text: $setup.setpointText)
+                            .keyboardType(.decimalPad).accessibilityIdentifier("cook-setpoint")
+                        Picker("Unit", selection: $setup.setpointUnit) {
+                            Text("°F").tag("°F"); Text("°C").tag("°C")
+                        }.pickerStyle(.segmented)
+                        TextField("Cook notes (optional)", text: $setup.notes, axis: .vertical).accessibilityIdentifier("cook-notes")
+                        TextField("Fuel type", text: $setup.fuelType).accessibilityIdentifier("cook-fuel")
+                        TextField("Wood or pellet blend", text: $setup.woodBlend).accessibilityIdentifier("cook-wood-blend")
+                        TextField("Outdoor temperature", text: $setup.outdoorTemperatureText)
+                            .keyboardType(.decimalPad).accessibilityIdentifier("cook-outdoor-temperature")
+                        Picker("Outdoor unit", selection: $setup.outdoorTemperatureUnit) {
+                            Text("°F").tag("°F"); Text("°C").tag("°C")
+                        }.pickerStyle(.segmented)
+                        TextField("Weather", text: $setup.weather).accessibilityIdentifier("cook-weather")
+                        TextField("Wind or exposure", text: $setup.wind).accessibilityIdentifier("cook-wind")
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }

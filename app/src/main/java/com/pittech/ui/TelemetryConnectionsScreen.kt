@@ -465,7 +465,8 @@ internal fun CookTelemetryPanel(data: CookDetailData, viewModel: CooksViewModel)
             } }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = { scope.launch { viewModel.telemetry.onLog(data.cook.id, true) } }, enabled = data.cook.status == CookStatus.ACTIVE) { Text("Read now") }
-                TextButton(onClick = { attached.forEach { viewModel.telemetry.update(it.copy(monitoring = !it.monitoring)) } }, enabled = data.cook.status == CookStatus.ACTIVE) { Text(if (attached.any { it.monitoring }) "Pause monitoring" else "Resume monitoring") }
+                TextButton(onClick = { val resume = attached.none { it.monitoring }
+                    attached.filter { it.monitoring != resume }.forEach { viewModel.telemetry.update(it.copy(monitoring = resume)) } }, enabled = data.cook.status == CookStatus.ACTIVE) { Text(if (attached.any { it.monitoring }) "Pause monitoring" else "Resume monitoring") }
             }
             Text("Probe assignments and connection settings are in Devices.", style = PitTechTextStyles.body, color = pitTechTokens().inkMuted)
         }

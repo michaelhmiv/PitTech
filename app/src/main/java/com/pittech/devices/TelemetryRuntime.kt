@@ -35,6 +35,7 @@ internal class TelemetryRuntime(private val context: Context, private val db: Pi
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connectors = ConcurrentHashMap<String, ReadOnlyTelemetryConnector>()
     private val recorder = TelemetryRecordingRepository(db)
+    fun probeKey(cook: String, source: TelemetrySource, channel: String) = recorder.channelKey(cook, source, channel)
     private val updateMutex = Mutex()
     private val activeCooks = db.cookDao().observeCooks().map { cooks -> cooks.filter { it.cook.status == CookStatus.ACTIVE }.map { it.cook.id }.toSet() }.distinctUntilChanged()
     val backgroundSessions = combine(store.profiles, activeCooks) { profiles, active ->

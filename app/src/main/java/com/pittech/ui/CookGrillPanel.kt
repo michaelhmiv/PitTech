@@ -89,8 +89,12 @@ internal fun StartGrillRecordingPanel(state: PolarisMonitorState, enabled: Boole
                     Text("Save grill temperatures with this cook", modifier = Modifier.padding(top = 12.dp))
                 }
                 if (enabled) {
-                    GrillSamplingSelector(state.sampling, !state.busy && state.lockedDeviceId == null, onSampling)
-                    RecordingPowerOptions(state.sampling.mode)
+                    var advanced by remember { mutableStateOf(false) }
+                    TextButton({ advanced = !advanced }) { Text("Monitoring · " + state.sampling.label) }
+                    if (advanced) {
+                        GrillSamplingSelector(state.sampling, !state.busy && state.lockedDeviceId == null, onSampling)
+                        RecordingPowerOptions(state.sampling.mode)
+                    }
                     ProbeDishSelector("Probe 1", probe1, dishes, "cook-probe1", onProbe1)
                     if ((state.selectedDevice?.probeCount ?: 2) >= 2) ProbeDishSelector("Probe 2", probe2, dishes, "cook-probe2", onProbe2)
                     if ((state.selectedDevice?.probeCount ?: 2) >= 3) ProbeDishSelector("Probe 3", probe3, dishes, "cook-probe3", onProbe3)
