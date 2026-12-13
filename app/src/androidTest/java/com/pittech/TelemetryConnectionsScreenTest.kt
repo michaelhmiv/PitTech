@@ -41,6 +41,8 @@ class TelemetryConnectionsScreenTest {
         compose.onNodeWithTag("telemetry-step-2").performScrollTo().performClick()
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Attach to meal", substring = true).fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText("Start a meal before", substring = true).fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText("Edit probes").fetchSemanticsNodes().isNotEmpty() ||
                 compose.onAllNodesWithText("Choose Connect", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("telemetry-step-3").performScrollTo().performClick()
@@ -48,6 +50,7 @@ class TelemetryConnectionsScreenTest {
             compose.onAllNodesWithText("Apply assignments", substring = true).fetchSemanticsNodes().isNotEmpty() ||
                 compose.onAllNodesWithText("Nothing to assign yet", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onAllNodesWithText("✓", useUnmergedTree = true).assertCountEquals(0)
         compose.onNodeWithTag("telemetry-step-1").performScrollTo().performClick()
         compose.onNodeWithTag("telemetry-add").performScrollTo().performClick()
         compose.onNodeWithText("Server URL", useUnmergedTree = true).assertExists()

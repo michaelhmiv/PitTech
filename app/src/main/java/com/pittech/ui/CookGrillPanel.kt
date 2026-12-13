@@ -106,7 +106,7 @@ internal fun StartGrillRecordingPanel(state: PolarisMonitorState, enabled: Boole
 }
 
 @Composable
-internal fun CookGrillPanel(data: CookDetailData, state: PolarisMonitorState, running: Boolean, busy: Boolean, onAttach: () -> Unit, onResume: () -> Unit, onPause: () -> Unit, onStop: () -> Unit, onAssign: (String, String?) -> Unit, onSampling: (GrillSamplingPolicy) -> Unit = {}, onReadNow: () -> Unit = {}) {
+internal fun CookGrillPanel(data: CookDetailData, state: PolarisMonitorState, running: Boolean, busy: Boolean, onAttach: () -> Unit, onResume: () -> Unit, onPause: () -> Unit, onStop: () -> Unit, onAssign: (String, String?) -> Unit, onSampling: (GrillSamplingPolicy) -> Unit = {}, onReadNow: () -> Unit = {}, onDevices: () -> Unit = {}) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var assignmentsOpen by remember { mutableStateOf(false) }
     val owner = LocalLifecycleOwner.current
@@ -120,7 +120,11 @@ internal fun CookGrillPanel(data: CookDetailData, state: PolarisMonitorState, ru
         if (data.cook.status != CookStatus.COMPLETED) Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Automatic temperature recording", style = MaterialTheme.typography.titleMedium)
-                Text(if (state.selectedDevice != null) "Attach ${state.selectedDevice!!.name} to this cook." else "Connect and select a grill in Devices, then attach it here.", style = MaterialTheme.typography.bodySmall)
+                if (state.selectedDevice == null || !state.authenticated || !state.sessionSaved) {
+                    OutlinedButton(onDevices, Modifier.fillMaxWidth()) { Text("Connect a grill") }
+                    return@Column
+                }
+                Text("Attach ${state.selectedDevice!!.name} to this cook.", style = MaterialTheme.typography.bodySmall)
                 if (com.pittech.BuildConfig.CONTROLLER_TESTING_ENABLED && state.selectedDevice != null && state.authenticated) {
                     GrillSamplingSelector(state.sampling, !busy, onSampling)
                     RecordingPowerOptions(state.sampling.mode)

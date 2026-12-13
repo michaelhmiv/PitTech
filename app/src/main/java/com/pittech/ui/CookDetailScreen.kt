@@ -991,6 +991,7 @@ fun CookDetailScreen(
                             { probe, dish -> viewModel.assignGrillProbe(data.cook.id, probe, dish) },
                             { policy -> if (data.recording == null) viewModel.configureGrillSampling(policy) else viewModel.configureCookSampling(data.cook.id, policy) },
                             { viewModel.readGrillNow(data.cook.id) },
+                            onDevices = { showConnections = true },
                         )
                     },
                     grillAvailable = com.pittech.BuildConfig.TELEMETRY_BETA_ENABLED || com.pittech.BuildConfig.CONTROLLER_TESTING_ENABLED || data.recording != null,
@@ -1443,7 +1444,11 @@ private fun LiveCookTab(
                 // banner-900 numeral, mono set context, movement chip
                 // derived from the last two accepted readings.
                 fun trendOf(current: SensorReadingEntity?, previous: SensorReadingEntity?): Pair<String, Color>? {
-                    if (current == null || previous == null) return null
+                    if (current == null || previous == null || current.probeId != previous.probeId ||
+                        current.sourceDeviceId != previous.sourceDeviceId || current.qualityStatus != "valid" ||
+                        previous.qualityStatus != "valid" || current.measuredAtUtcMillis <= previous.measuredAtUtcMillis) return null
+                    if (current.sourceDeviceId != null && (current.samplingIntervalMillis == 0L ||
+                        now - current.measuredAtUtcMillis !in 0L..(current.samplingIntervalMillis * 3))) return null
                     val delta = com.pittech.devices.CookTelemetryPolicy.convert(current.value, current.unit, displayUnit) -
                         com.pittech.devices.CookTelemetryPolicy.convert(previous.value, previous.unit, displayUnit)
                     return when {
@@ -1503,14 +1508,12 @@ private fun LiveCookTab(
                     }
                     if (probeDish != null) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TurnInMetaLabel("Probe · " + probeDish.name)
-                                trendOf(probeReading, probePrevious)?.let { (label, fill) -> TurnInTrendChip(label, fill) }
-                            }
+                            TurnInMetaLabel("Probe · " + probeDish.name)
                             Text(
                                 if (probeValue != null) String.format(Locale.getDefault(), "%.0f", probeValue) + "°" else "—",
                                 style = PitTechTextStyles.scoreboard,
                             )
+                            trendOf(probeReading, probePrevious)?.let { (label, fill) -> TurnInTrendChip(label, fill) }
                             probeReading?.let {
                                 Text((if (it.sourceDeviceId == null) "Manual · " else "") + readingAge(now - it.measuredAtUtcMillis),
                                     style = PitTechTextStyles.monoMeta, color = tokens.inkMuted)

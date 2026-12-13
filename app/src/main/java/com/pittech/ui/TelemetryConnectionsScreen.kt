@@ -182,8 +182,7 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
         // TURN-IN (`d08`): the board head — banner title, the app's own
         // read-only intro, and the §1.1.3 contract line the frames carry.
         TurnInBannerText("Temperature connections · Beta", style = PitTechTextStyles.bannerTitle, modifier = Modifier.testTag("telemetry-connections"))
-        Text("Read-only connections. Your accounts and temperatures stay on this phone. Manual cooking and logging work without a connection.", style = PitTechTextStyles.body, color = tokens.inkMuted)
-        Text("PitTech watches — it never changes a setting.", style = PitTechTextStyles.body, color = tokens.inkMuted)
+        Text("Read-only · You can also log manually.", style = PitTechTextStyles.body, color = tokens.inkMuted)
         // Tabs indicate location. Selecting one never certifies a connection.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(1 to "Connect", 2 to "Attach", 3 to "Assign").forEach { (number, label) ->
@@ -196,9 +195,7 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
                     contentColor = if (current) tokens.onAccent else tokens.ink,
                     border = if (current) null else BorderStroke(1.dp, tokens.ruling),
                 ) {
-                    Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (number < step) Text("✓", style = PitTechTextStyles.monoMeta, color = tokens.inkMuted)
-                        else TurnInMetaLabel("Step $number", color = if (current) tokens.onAccent else tokens.inkMuted)
+                    Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                         Text(label, style = PitTechTextStyles.bodyEmphasis, color = if (current) tokens.onAccent else tokens.ink)
                     }
                 }
@@ -250,7 +247,13 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
                         }
                         active.filter { cookId == null || it.cook.id == cookId }.forEach { meal -> FilterChip(selected = draft.cookId == meal.cook.id, onClick = { runtime.updateAssignmentDraft(draft.copy(cookId = meal.cook.id, dishes = emptyMap())) }, label = { Text(meal.cook.title) }) }
                         if (active.isEmpty()) TurnInDashedCard(Modifier.fillMaxWidth()) { Text("Start a meal before attaching temperature probes.", style = PitTechTextStyles.body, color = tokens.inkMuted) }
-                        Button(onClick = { attachDraft(profile, advance = true) }, enabled = !busy && draft.sourceId != null && active.any { it.cook.id == draft.cookId }, modifier = Modifier.fillMaxWidth()) { Text("Attach to meal") }
+                        val attachedHere = draft.cookId == profile.cookId && draft.sourceId != null && draft.sourceId in profile.selectedDeviceIds
+                        if (attachedHere) {
+                            OutlinedButton({ assignProfileId = profile.id; step = 3 }, Modifier.fillMaxWidth()) { Text("Edit probes") }
+                        } else if (active.isNotEmpty()) {
+                            Button(onClick = { attachDraft(profile, advance = true) }, enabled = !busy && draft.sourceId != null &&
+                                active.any { it.cook.id == draft.cookId }, modifier = Modifier.fillMaxWidth()) { Text("Attach to meal") }
+                        }
                         var options by remember(profile.id) { mutableStateOf(false) }
                         TextButton({ options = !options }) {
                             Text(if (options) "Hide monitoring settings" else "Monitoring settings")
@@ -294,7 +297,7 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
         }
         if (step == 3) {
             val assignable = profiles.filter { it.sources.isNotEmpty() }
-            if (assignable.isEmpty()) Text("Nothing to assign yet. Connect a device and attach it to a cook first.")
+            if (assignable.isEmpty()) Text("Nothing to assign yet. Connect a device and choose a cook first.")
             if (assignable.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 assignable.forEach { profile -> FilterChip(selected = (assignProfileId ?: assignable.first().id) == profile.id, onClick = { assignProfileId = profile.id }, label = { Text(profile.label) }) }
             }
