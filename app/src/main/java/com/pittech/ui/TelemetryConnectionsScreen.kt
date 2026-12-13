@@ -328,7 +328,7 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
                             if (kind == TelemetryKind.FOOD) ProbeDishSelector("Assign to food", if (draft.dishes.containsKey(channel.id)) draft.dishes[channel.id]
                         else if (draft.cookId != null && source.deviceId in profile.selectedDeviceIds && draft.cookId == profile.cookId)
                             prior.firstOrNull { it.endedAtUtcMillis == null && it.probeId == runtime.probeKey(draft.cookId, source, channel.id) }?.dishId
-                        else dishes.singleOrNull()?.takeIf { mapped.channels.count { ch -> ch.kind == TelemetryKind.FOOD } == 1 }?.id, dishes.map { it.id to it.name }, "telemetry-food-" + channel.id) { runtime.updateAssignmentDraft(draft.copy(dishes = draft.dishes + (channel.id to it))) }
+                        else dishes.singleOrNull()?.takeIf { source.channels.count { ch -> (draft.roles[ch.id] ?: ch.kind) == TelemetryKind.FOOD } == 1 }?.id, dishes.map { it.id to it.name }, "telemetry-food-" + channel.id) { runtime.updateAssignmentDraft(draft.copy(dishes = draft.dishes + (channel.id to it))) }
                         }
                     }
                 }
