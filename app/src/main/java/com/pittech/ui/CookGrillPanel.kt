@@ -90,7 +90,7 @@ internal fun StartGrillRecordingPanel(state: PolarisMonitorState, enabled: Boole
                 }
                 if (enabled) {
                     var advanced by remember { mutableStateOf(false) }
-                    TextButton({ advanced = !advanced }) { Text("Monitoring · " + state.sampling.label) }
+                    TextButton({ advanced = !advanced }, Modifier.testTag("sampling-options")) { Text("Monitoring · " + state.sampling.label) }
                     if (advanced) {
                         GrillSamplingSelector(state.sampling, !state.busy && state.lockedDeviceId == null, onSampling)
                         RecordingPowerOptions(state.sampling.mode)

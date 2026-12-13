@@ -516,6 +516,7 @@ fun CookDetailScreen(
         onDismissRequest = { if (!busy) showFinishConfirm = false },
         title = { Text("Finish meal", modifier = Modifier.testTag("finish-cook-dialog"), style = PitTechTextStyles.bannerTitle, color = pitTechTokens().ink) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("${data.dishes.size} foods · ${data.photos.size} photos")
             Text("End this meal and stop temperature recording? You can add notes, results and photos afterward.")
             val unfinished = FoodLivePresentation.phases(data, System.currentTimeMillis()).filter { it.phase != "done" }.mapNotNull { phase -> data.dishes.firstOrNull { it.id == phase.dishId }?.name }
             if (unfinished.isNotEmpty()) Text("No completion action recorded for ${unfinished.joinToString()}. You can still finish; their physical actions will stay as recorded.")
@@ -978,7 +979,7 @@ fun CookDetailScreen(
                     alertsPanel = { CookAlertTools(data, viewModel, configuredOnly = null, focusedAlertId = alertFocusId) },
                     checklistPanel = { CookChecklistTools(data, viewModel) },
                     timersPanel = { MealActivityTimers(data.cook.id, data.dishes, data.cook.status != CookStatus.COMPLETED, viewModel) },
-                    monitor = { timestamp -> MonitorSummary(data, viewModel, timestamp) { showConnections = true } },
+                    monitor = { timestamp -> MonitorSummary(data, viewModel, timestamp, preferredTemperatureUnit) { showConnections = true } },
                     grillPanel = {
                         if (com.pittech.BuildConfig.TELEMETRY_BETA_ENABLED) CookTelemetryPanel(data, viewModel)
                         if (com.pittech.BuildConfig.CONTROLLER_TESTING_ENABLED || data.recording != null) CookGrillPanel(
@@ -1420,21 +1421,6 @@ private fun LiveCookTab(
             )
         }
         monitor(now)
-        // 1.1: the verdict line — alerts, the stall, reminders, and pace
-        // merged into the one answer the spouse test asks for. The sources
-        // stay on the board underneath, unchanged.
-        liveVerdict?.let { verdict ->
-            TurnInCard(Modifier.fillMaxWidth().testTag("live-verdict")) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(verdict.headline, style = PitTechTextStyles.bodyEmphasis, modifier = Modifier.testTag("live-verdict-headline"))
-                    verdict.detail?.let { Text(it, style = PitTechTextStyles.body, color = tokens.inkMuted, modifier = Modifier.testTag("live-verdict-detail")) }
-                }
-            }
-        }
-        // E5: the plan rides on Live — during a planned cook, the
-        // day-board's lanes are the cook's own schedule strip, under the
-        // verdict and above the scoreboard.
-        planStrip?.let { (plan, timeline) -> PlanScheduleStrip(plan, timeline, now) }
         Card(
             modifier = Modifier.fillMaxWidth().testTag("live-zone"),
             shape = RoundedCornerShape(18.dp),
@@ -1599,6 +1585,21 @@ private fun LiveCookTab(
                 }
             }
         }
+        // 1.1: the verdict line — alerts, the stall, reminders, and pace
+        // merged into the one answer the spouse test asks for. The sources
+        // stay on the board underneath, unchanged.
+        liveVerdict?.let { verdict ->
+            TurnInCard(Modifier.fillMaxWidth().testTag("live-verdict")) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(verdict.headline, style = PitTechTextStyles.bodyEmphasis, modifier = Modifier.testTag("live-verdict-headline"))
+                    verdict.detail?.let { Text(it, style = PitTechTextStyles.body, color = tokens.inkMuted, modifier = Modifier.testTag("live-verdict-detail")) }
+                }
+            }
+        }
+        // E5: the plan rides on Live — during a planned cook, the
+        // day-board's lanes are the cook's own schedule strip, under the
+        // verdict and above the scoreboard.
+        planStrip?.let { (plan, timeline) -> PlanScheduleStrip(plan, timeline, now) }
         // 1.3: the chart is the hero and a door — the same TemperatureChart
         // engine as the Charts tab, non-interactive here; the whole card
         // opens the full-screen chart (Spread 02). The old 140dp thumbnail

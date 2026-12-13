@@ -503,7 +503,8 @@ struct CookDetailView: View {
                         status = NativeTelemetryRuntime.freshness(age: age, interval: profile.interval)
                     } else { status = "Waiting" }
                     let elapsed = age.map { $0 < 0 ? "Check clock" : ($0 < 60 ? "\(Int($0))s ago" : "\(Int($0 / 60))m ago") }
-                    lines.append([channel.name, status, elapsed].compactMap { $0 }.joined(separator: " · "))
+                    let temperature = latest.map { String(format: "%.0f", displayTemp($0.value, $0.unit)) + "°" + store.temperatureUnit }
+                    lines.append([channel.name, temperature, status, elapsed].compactMap { $0 }.joined(separator: " · "))
                 }
             }
         }
@@ -519,6 +520,7 @@ struct CookDetailView: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(8)
                     }.buttonStyle(.bordered).accessibilityIdentifier("monitor-summary")
                 }
+                liveZone(cook, now: context.date)
                 // 1.1: the verdict line — reminders and pace merged into
                 // the one answer at the top; sources stay underneath.
                 if let verdict = liveGuidance(cook, now: context.date).verdict {
@@ -538,7 +540,6 @@ struct CookDetailView: View {
                         .foregroundStyle(PitTechStyle.inkMuted)
                         .accessibilityIdentifier("live-alert-strip")
                 }
-                liveZone(cook, now: context.date)
                 // 1.3: the chart is the hero and a door — the same chart
                 // engine, inert here; the whole card opens the full chart.
                 if !readings.isEmpty {

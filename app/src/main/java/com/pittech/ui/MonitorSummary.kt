@@ -11,7 +11,7 @@ import com.pittech.data.*
 import com.pittech.devices.*
 
 @Composable
-internal fun MonitorSummary(data: CookDetailData, model: CooksViewModel, now: Long, open: () -> Unit) {
+internal fun MonitorSummary(data: CookDetailData, model: CooksViewModel, now: Long, unit: String, open: () -> Unit) {
     if (data.cook.status == CookStatus.COMPLETED) return
     val runtime = model.telemetry
     val profiles by runtime.store.profiles.collectAsStateWithLifecycle()
@@ -29,7 +29,11 @@ internal fun MonitorSummary(data: CookDetailData, model: CooksViewModel, now: Lo
         val row = if (interval == 0L) null else latest[key]
         val age = row?.let { now - it.measuredAtUtcMillis }
         val status = signalState(age, interval, if (row != null && row.qualityStatus != "valid" && state == "Connected") "Unavailable or stale" else state, active && enabled)
-        signals.add((label + (age?.let { " · " + readingAge(it) } ?: "")) to status)
+        val value = row?.takeIf { it.qualityStatus == "valid" }?.let {
+            val temp = CookTelemetryPolicy.convert(it.value, it.unit, unit)
+            " · " + java.lang.String.format(java.util.Locale.getDefault(), "%.0f", temp) + "°" + unit.removePrefix("°")
+        }.orEmpty()
+        signals.add((label + value + (age?.let { " · " + readingAge(it) } ?: "")) to status)
     }
     profiles.filter { it.cookId == data.cook.id }.forEach { profile ->
         profile.sources.filter { it.deviceId in profile.selectedDeviceIds }.forEach { source ->
