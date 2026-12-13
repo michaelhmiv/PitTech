@@ -463,7 +463,7 @@ struct LiveZoneCard: View {
                     TurnInBannerText(cook.title)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
-                    Text(cook.status == "paused" ? "PAUSED" : "LIVE")
+                    Text(cook.status == "paused" ? "PAUSED" : "ACTIVE")
                         .font(PitTechFont.monoMeta)
                         .foregroundStyle(PitTechStyle.onAccent)
                         .padding(.horizontal, 8)
@@ -584,6 +584,7 @@ struct CookCard: View {
 /// setup keeps it as a draft on this phone, exactly like Android.
 struct StartCookSheet: View {
     @Environment(NativeTelemetryRuntime.self) private var telemetry
+    @State private var foodOnNow = false
     @State private var selectedProfile: String?
     @State private var selectedDevice: String?
     @State private var showDevices = false
@@ -616,7 +617,9 @@ struct StartCookSheet: View {
             return
         }
         do {
-            let id = try store.startCook(setup: setup)
+            var draft = setup
+            if foodOnNow { draft.alreadyCooking = true; draft.foodOn = .now }
+            let id = try store.startCook(setup: draft)
             if let profile, let source {
                 let dishes = store.dishRecords(id)
                 var assignments: [String: String?] = [:]
@@ -661,9 +664,16 @@ struct StartCookSheet: View {
                     }
                 }
                 Section("Current stage") {
-                    Toggle("Already cooking", isOn: $setup.alreadyCooking)
+                    Picker("Timing", selection: Binding(get: { foodOnNow ? 1 : (setup.alreadyCooking ? 2 : 0) }, set: {
+                        foodOnNow = $0 == 1
+                        setup.alreadyCooking = $0 == 2
+                    })) {
+                        Text("Preparing").tag(0)
+                        Text("Food on now").tag(1)
+                        Text("Earlier").tag(2)
+                    }.pickerStyle(.segmented)
                     if setup.alreadyCooking { DatePicker("Actual Food on", selection: $setup.foodOn, in: ...Date.now) }
-                    else { Text("Preparing until you log Food on.") }
+                    else if !foodOnNow { Text("Preparing until you log Food on.") }
                 }
                 Section("Cook name") {
                     TextField("Cook name", text: $setup.title).accessibilityIdentifier("meal-title")
@@ -738,7 +748,7 @@ struct StartCookSheet: View {
                     Button("Cancel") { if dirty { confirmLeave = true } else { dismiss() } }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(setup.alreadyCooking ? "Save active cook" : "Begin preparation", action: saveCook).accessibilityIdentifier("start-meal-save")
+                    Button(foodOnNow ? "Start cooking" : (setup.alreadyCooking ? "Save active cook" : "Begin preparation"), action: saveCook).accessibilityIdentifier("start-meal-save")
                 }
             }
             // PL-13: edits are kept as a draft on this phone as they

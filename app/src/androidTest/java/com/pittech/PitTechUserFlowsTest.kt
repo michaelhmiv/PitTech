@@ -754,6 +754,7 @@ class PitTechUserFlowsTest {
         captureCurrentScreen("cook-results-timeline")
         // Undo finish lives on the finished cook, not only after finishing.
         composeRule.onNodeWithTag("cook-tab-live", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("live-panel-preparation").performScrollTo().performClick()
         composeRule.onNodeWithText("Delete cook").performScrollTo()
         composeRule.onNodeWithTag("live-undo-finish").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {

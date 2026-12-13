@@ -793,7 +793,7 @@ private fun LiveZoneCard(cook: CookWithDishes, nowMillis: Long, onClick: () -> U
                         contentColor = tokens.onAccent,
                     ) {
                         Text(
-                            if (paused) "PAUSED" else "LIVE",
+                            if (paused) "PAUSED" else "ACTIVE",
                             style = PitTechTextStyles.monoMeta,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                         )
@@ -955,6 +955,7 @@ private fun StartCookScreen(
     if (devicesOpen) FullScreenSurface(onDismiss = { devicesOpen = false }, title = "Devices", actions = {
         TextButton({ devicesOpen = false }) { Text("Done") }
     }) { TelemetryConnectionsScreen(viewModel, Modifier.weight(1f)) }
+    var foodOnNow by rememberSaveable { mutableStateOf(false) }
     var alreadyCooking by rememberSaveable { mutableStateOf(initialDraft?.alreadyCooking ?: false) }
     var foodOnTime by rememberSaveable { mutableLongStateOf(initialDraft?.foodOnAtUtcMillis ?: System.currentTimeMillis()) }
     var probe1 by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1099,12 +1100,16 @@ private fun StartCookScreen(
                         Text(saveError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(bottom = 8.dp))
                     }
                     Button(
-                        onClick = { onStartCook(currentDraft(), profileId, deviceId) },
+                        onClick = {
+                            val draft = currentDraft()
+                            onStartCook(if (foodOnNow) draft.copy(alreadyCooking = true, foodOnAtUtcMillis = System.currentTimeMillis()) else draft,
+                                profileId, deviceId)
+                        },
                         enabled = !saving && CookEntryValidation.isOptionalPositiveNumberValid(setpoint),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("cook-save"),
                         shape = RoundedCornerShape(14.dp),
                     ) {
-                        Text(if (saving) "Saving cook…" else if (alreadyCooking) "Save active cook" else "Begin preparation")
+                        Text(if (saving) "Saving cook…" else if (foodOnNow) "Start cooking" else if (alreadyCooking) "Save active cook" else "Begin preparation")
                     }
                 }
             }
@@ -1157,9 +1162,9 @@ private fun StartCookScreen(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 TurnInMetaLabel("Current stage")
                 TurnInSegmentedControl(
-                    options = listOf("Preparing", "Already cooking"),
-                    selectedIndex = if (alreadyCooking) 1 else 0,
-                    onSelect = { alreadyCooking = it == 1 },
+                    options = listOf("Preparing", "Food on now", "Earlier"),
+                    selectedIndex = if (foodOnNow) 1 else if (alreadyCooking) 2 else 0,
+                    onSelect = { foodOnNow = it == 1; alreadyCooking = it == 2 },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
