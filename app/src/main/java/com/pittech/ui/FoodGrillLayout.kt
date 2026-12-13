@@ -1,6 +1,8 @@
 package com.pittech.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Eco
@@ -95,7 +97,7 @@ internal fun FoodGrillLayout(data: CookDetailData, selectedFood: String?, displa
                             }
                             val displayedProbes = temperatures.mapNotNull { it.probe?.id }.toSet()
                             val assigned = data.probes.filter { it.assignedDishId == dish.id && it.measurementType == "food_probe" &&
-                                (data.recording == null || it.deviceId == data.recording.deviceId) && it.id !in displayedProbes }
+                                it.id !in displayedProbes }
                             if (assigned.isNotEmpty()) Text("Assigned: " + assigned.joinToString { it.name },
                                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("food-probe-assignment-" + dish.id))
                             temperatures.forEach { value ->
@@ -119,6 +121,12 @@ internal fun FoodGrillLayout(data: CookDetailData, selectedFood: String?, displa
                             nextReminder?.let { Text("Reminder · ${it.title} · ${it.status}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("food-next-reminder-${dish.id}")) }
                             last?.let { Text((PlaybookCodec.actions[PlaybookCodec.action(it.eventType, it.noteMetadataJson)] ?: CookFeedPresentation.title(it)) + " · " + foodClock(it.occurredAtUtcMillis),
                                 style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        }
+                    }
+                    if (data.cook.status != CookStatus.COMPLETED && data.probes.any { it.measurementType == "food_probe" }) {
+                        val attached = data.probes.filter { it.assignedDishId == dish.id && it.measurementType == "food_probe" }
+                        TextButton({ onProbe(dish.id) }, Modifier.testTag("food-probes-" + dish.id)) {
+                            Text(if (attached.isEmpty()) "Assign probe" else "Change probe · " + attached.joinToString { it.name })
                         }
                     }
                     if (selectedFood == dish.id) {
@@ -166,21 +174,76 @@ internal fun FoodGrillLayout(data: CookDetailData, selectedFood: String?, displa
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { onIngredients(dish) }, modifier = Modifier.testTag("food-ingredients-" + dish.id)) { Text("Ingredients") }
-            if (active && hasProbes) TextButton(onClick = { onProbe(dish.id) }, modifier = Modifier.testTag("food-probes-" + dish.id)) { Text("Assign / move probe") }
+
             TextButton(onClick = { onEdit(dish) }, modifier = Modifier.testTag("food-details-" + dish.id)) { Text("Food details") }
         }
     }
 }
 
-@Composable internal fun ProbeMoveDialog(data: CookDetailData, foodId: String?, viewModel: CooksViewModel, onClose: () -> Unit) {
-    val probes = data.probes.filter { it.measurementType == "food_probe" && (data.recording == null || it.deviceId == data.recording.deviceId) }
-    var probeId by rememberSaveable(data.cook.id, foodId) { mutableStateOf((probes.firstOrNull { it.assignedDishId == foodId } ?: probes.firstOrNull())?.id) }
+@Composable internal fun ProbeMoveDialog(data: CookDetailData, foodId: String?, viewModel: CooksViewModel, fromProbe: String?, unit: String, onAdd: (String) -> Unit, onClose: () -> Unit) {
+    val profiles by viewModel.telemetry.store.profiles.collectAsStateWithLifecycle()
+    val keys = profiles.filter { it.cookId == data.cook.id }.flatMap { profile ->
+        profile.sources.filter { it.deviceId in profile.selectedDeviceIds }.flatMap { source ->
+            source.channels.map { viewModel.telemetry.probeKey(data.cook.id, source, it.id) }
+        }
+    }.toSet()
+    val probes = data.probes.filter { it.measurementType == "food_probe" &&
+        (it.id in keys || it.deviceId == data.recording?.deviceId && it.deviceId != null) }
+    val origin = probes.firstOrNull { it.id == fromProbe }
+    val foods = foodChoices(data.dishes)
+    val focus = foods.firstOrNull { it.first == foodId }?.second
+    var advanced by rememberSaveable { mutableStateOf(false) }
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    var probeId by rememberSaveable(data.cook.id, foodId) { mutableStateOf(fromProbe ?: (probes.firstOrNull { it.assignedDishId == foodId } ?: probes.firstOrNull())?.id) }
     var dishId by rememberSaveable(data.cook.id, foodId) { mutableStateOf(foodId) }
     var changeTime by rememberSaveable { mutableStateOf(false) }
     var movedAt by rememberSaveable { mutableLongStateOf(System.currentTimeMillis()) }
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val error by viewModel.error.collectAsStateWithLifecycle()
-    // PL-22 (DD-6): probe reassignment is contextual capture — a sheet.
+    fun choose(id: String, target: String?) {
+        val probe = probes.firstOrNull { it.id == id } ?: return
+        if (probe.assignedDishId == target) { onClose(); return }
+        probeId = id
+        dishId = target
+        if (probe.assignedDishId != null) confirm = true
+        else viewModel.assignGrillProbe(data.cook.id, id, target) { if (it) onClose() }
+    }
+    if (!advanced && !confirm) {
+        SheetSurface(onDismiss = onClose, title = if (fromProbe != null) origin?.name ?: "Probe unavailable" else focus ?: "Choose probe",
+            dismissEnabled = !busy, actions = { TextButton(onClose, enabled = !busy) { Text("Close") } }) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (fromProbe != null) {
+                    if (origin != null) {
+                        Text("What is this probe measuring?")
+                        foods.forEach { (id, name) ->
+                            OutlinedButton({ choose(origin.id, id) }, Modifier.fillMaxWidth().testTag("probe-food-$id"), enabled = !busy) {
+                                Text(name + if (origin.assignedDishId == id) " · assigned" else "")
+                            }
+                        }
+                        if (origin.assignedDishId == null) TextButton({ onAdd(origin.id) }, enabled = !busy) { Text("+ Add food with this probe") }
+                        else TextButton({ choose(origin.id, null) }, enabled = !busy) { Text("Unassign probe") }
+                    }
+                } else {
+                    Text("Choose a probe for this food")
+                    if (probes.isEmpty()) Text("No food probes connected. Open Devices to choose a source.")
+                    probes.forEach { probe ->
+                        val owner = foods.firstOrNull { it.first == probe.assignedDishId }?.second
+                        val row = data.readings.filter { it.probeId == probe.id }.maxByOrNull { it.measuredAtUtcMillis }
+                        val reading = row?.takeIf { it.qualityStatus == "valid" }?.let {
+                            String.format(Locale.getDefault(), "%.1f", CookTelemetryPolicy.convert(it.value, it.unit, unit)) + " " + unit + " · " + foodClock(it.measuredAtUtcMillis)
+                        } ?: "No reading"
+                        OutlinedButton({ choose(probe.id, if (probe.assignedDishId == foodId) null else foodId) },
+                            Modifier.fillMaxWidth().testTag("choose-probe-" + probe.id), enabled = !busy && focus != null) {
+                            Text(probe.name + " · " + reading + "\n" + (if (probe.assignedDishId == foodId) "Unassign" else owner ?: "Available"))
+                        }
+                    }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (probes.isNotEmpty()) TextButton({ advanced = true; if (origin != null) dishId = origin.assignedDishId }, enabled = !busy) { Text("Correct an earlier move") }
+            }
+        }
+        return
+    }
     SheetSurface(onDismiss = { if (!busy) onClose() }, title = "Move a probe", dismissEnabled = !busy,
         actions = {
             TextButton(onClick = onClose, enabled = !busy) { Text("Cancel") }
@@ -190,7 +253,10 @@ internal fun FoodGrillLayout(data: CookDetailData, selectedFood: String?, displa
         }) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val probeChoices = probes.mapIndexed { index, probe -> probe.id to (probe.name + if (probes.count { it.name == probe.name } > 1) " (" + (index + 1) + ")" else "") }
-            val foods = foodChoices(data.dishes)
+            if (confirm) {
+                val previous = probes.firstOrNull { it.id == probeId }?.assignedDishId
+                Text("From " + (foods.firstOrNull { it.first == previous }?.second ?: "Unassigned") + " to " + (foods.firstOrNull { it.first == dishId }?.second ?: "Unassigned"))
+            }
             SimpleDropdownField("Probe", probeChoices.firstOrNull { it.first == probeId }?.second ?: "No probe", probeChoices.map { it.second },
                 { name -> probeId = probeChoices.firstOrNull { it.second == name }?.first }, testTag = "probe-move-probe")
             SimpleDropdownField("Food", foods.firstOrNull { it.first == dishId }?.second ?: "Unassigned", listOf("Unassigned") + foods.map { it.second },

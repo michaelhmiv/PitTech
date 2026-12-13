@@ -62,6 +62,7 @@ class ConnectedCookScreenTest {
     }
     @Test fun startCookRecordingShowsLiveValuesAndWrapEntriesKeepTemperatureContext() {
         runBlocking(Dispatchers.IO) { app.database.clearAllTables() }
+        app.getSharedPreferences("cook-monitoring", 0).edit().clear().commit()
         val backend = CookRecordingFakeBackend()
         compose.runOnUiThread { fake = PrimePolarisMonitor(backend, CookRecordingFakeStore()); app.grillMonitorForTests = fake }
         compose.activityRule.scenario.recreate()
@@ -73,7 +74,24 @@ class ConnectedCookScreenTest {
             runBlocking(Dispatchers.IO) { app.database.cookDao().getAllSensorReadings().isNotEmpty() }
         }
         dismissCookNotice()
-        compose.onNodeWithTag("monitor-summary").assertExists()
+        fun evidence(name: String) {
+            compose.waitForIdle()
+            val file = File(app.filesDir, "pittech-ui-test/$name.png").apply { parentFile!!.mkdirs() }
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot().apply {
+                file.outputStream().use { compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                recycle()
+            }
+        }
+        compose.onNodeWithTag("monitor-summary").performScrollTo().assertIsDisplayed()
+        evidence("ux-live")
+        compose.onNodeWithTag("monitor-summary").performClick()
+        compose.onNodeWithText("Connection details").assertIsDisplayed()
+        evidence("ux-connection")
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithTag("live-add-dish").performScrollTo().performClick()
+        compose.onNodeWithTag("food-plus").performScrollTo().performClick()
+        evidence("ux-add-food")
+        compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithTag("live-panel-grill").performScrollTo().performClick()
         compose.onNodeWithTag("cook-grill-live").assertExists()
         compose.onNodeWithTag("cook-reading-chamber").assertExists()
@@ -104,6 +122,7 @@ class ConnectedCookScreenTest {
     }
     @Test fun loggingOnlyQueriesForANoteSavesFailuresAndSwitchesTheForegroundServiceOff() {
         runBlocking(Dispatchers.IO) { app.database.clearAllTables() }
+        app.getSharedPreferences("cook-monitoring", 0).edit().clear().commit()
         val backend = CookRecordingFakeBackend()
         compose.runOnUiThread { fake = PrimePolarisMonitor(backend, CookRecordingFakeStore()); app.grillMonitorForTests = fake }
         compose.activityRule.scenario.recreate()

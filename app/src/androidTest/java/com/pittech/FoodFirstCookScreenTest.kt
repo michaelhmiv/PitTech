@@ -153,6 +153,10 @@ class FoodFirstCookScreenTest {
         compose.onNodeWithTag("food-ingredient-name").assertExists()
         compose.onNodeWithText("Close").performClick()
         compose.onNodeWithTag("food-probes-" + potatoes.id).performScrollTo().performClick()
+        val probe = runBlocking(Dispatchers.IO) { app.database.cookDao().getProbesForCook(cookId).first { it.name == "Probe 1" } }
+        compose.onNodeWithTag("choose-probe-" + probe.id).performScrollTo().assertIsDisplayed()
+        screenshot("ux-choose-probe")
+        compose.onNodeWithTag("choose-probe-" + probe.id).performClick()
         compose.onNodeWithTag("probe-move-save").performClick()
         compose.waitUntil(10_000) { runBlocking(Dispatchers.IO) { app.database.cookDao().getProbesForCook(cookId).any { it.name == "Probe 1" && it.assignedDishId == potatoes.id } } }
         dismissNotice()

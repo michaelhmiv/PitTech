@@ -951,6 +951,23 @@ private fun StartCookScreen(
     val savedProfiles by viewModel.telemetry.store.profiles.collectAsStateWithLifecycle()
     var profileId by rememberSaveable { mutableStateOf<String?>(null) }
     var deviceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var decided by rememberSaveable { mutableStateOf(false) }
+    val existingMeals by viewModel.cooks.collectAsStateWithLifecycle()
+    LaunchedEffect(savedProfiles, grillState.selectedDeviceId, grillState.authenticated, grillState.lockedDeviceId, existingMeals) {
+        if (!decided && initialDraft == null && existingMeals.none { it.cook.status != com.pittech.data.CookStatus.COMPLETED }) {
+            val single = savedProfiles.singleOrNull()
+            val source = single?.sources?.singleOrNull()
+            if (single != null && source != null && single.monitoring && grillState.selectedDevice == null &&
+                (single.cookId == null || existingMeals.any { it.cook.id == single.cookId })) {
+                profileId = single.id
+                deviceId = source.deviceId
+            } else if (savedProfiles.isEmpty() && BuildConfig.CONTROLLER_TESTING_ENABLED &&
+                grillState.authenticated && grillState.sessionSaved && grillState.devices.size == 1 &&
+                grillState.lockedDeviceId == null && grillState.selectedDevice != null) {
+                recordGrill = viewModel.rememberedGrill(grillState.selectedDeviceId)
+            }
+        }
+    }
     var devicesOpen by remember { mutableStateOf(false) }
     if (devicesOpen) FullScreenSurface(onDismiss = { devicesOpen = false }, title = "Devices", actions = {
         TextButton({ devicesOpen = false }) { Text("Done") }
@@ -1038,7 +1055,19 @@ private fun StartCookScreen(
     }
 
     if (showDishDialog) {
+        val recent by viewModel.cooks.collectAsStateWithLifecycle()
+        val drafts = rememberEditorDraftStore()
         DishEditorDialog(
+            recentFoods = recent.flatMap { it.dishes }.map { it.name }.distinct(),
+            batchSave = { batch ->
+                batch.forEach { draft ->
+                    dishes.add(draft)
+                    if (dishRevisions.size == dishes.size - 1) dishRevisions.add(null)
+                    if (dishAttemptSnapshots.size == dishes.size - 1) dishAttemptSnapshots.add(null)
+                }
+                drafts.clear(EditorDraftKeys.dish("startcook"))
+                showDishDialog = false
+            },
             preferredWeightUnit = preferredWeightUnit,
             draftKey = "startcook",
             onDismiss = { showDishDialog = false },
@@ -1185,6 +1214,7 @@ private fun StartCookScreen(
                 profile.sources.forEach { source ->
                     val selected = profileId == profile.id && deviceId == source.deviceId
                     OutlinedButton({
+                        decided = true
                         profileId = if (selected) null else profile.id
                         deviceId = if (selected) null else source.deviceId
                         recordGrill = false
@@ -1195,11 +1225,11 @@ private fun StartCookScreen(
             }
             TextButton({ devicesOpen = true }) { Text("Connect or manage devices") }
             if (BuildConfig.CONTROLLER_TESTING_ENABLED && grillState.authenticated) StartGrillRecordingPanel(
-                grillState, recordGrill, { recordGrill = it; if (it) { profileId = null; deviceId = null } }, dishes.mapIndexed { index, dish -> index.toString() to dish.name },
+                grillState, recordGrill, { decided = true; recordGrill = it; if (it) { profileId = null; deviceId = null } }, dishes.mapIndexed { index, dish -> index.toString() to dish.name },
                 probe1, probe2, { probe1 = it }, { probe2 = it }, onGrill,
                 probe3, probe4, { probe3 = it }, { probe4 = it }, onSampling,
             )
-            SectionHeading("Dishes")
+            SectionHeading("Food")
 
             if (dishes.isEmpty()) {
                 OutlinedButton(
@@ -1208,10 +1238,10 @@ private fun StartCookScreen(
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Add a dish")
+                    Text("Add food")
                 }
                 Text(
-                    "No dish added yet. You can start now and add one later.",
+                    "You can also add food after starting.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1225,7 +1255,7 @@ private fun StartCookScreen(
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Add another dish")
+                    Text("Add more food")
                 }
             }
 
@@ -1325,6 +1355,10 @@ private fun DishDraftCard(dish: DishDraft, onRemove: () -> Unit) {
 @Composable
 internal fun DishEditorDialog(
     initial: DishDraft? = null,
+    recentFoods: List<String> = emptyList(),
+    batchSave: ((List<DishDraft>) -> Unit)? = null,
+    saving: Boolean = false,
+    saveFailure: String? = null,
     preferredWeightUnit: String = "lb",
     // PL-24 (#172): the draft scope identifies WHICH dish edit this is
     // (start cook, a cook, a recipe, a playbook, a serve plan) so an
@@ -1418,17 +1452,24 @@ internal fun DishEditorDialog(
         photoUris = (photoUris + uri.toString()).distinct().take(10)
     })
 
-    // PL-22 (DD-6): the dish editor is a multi-field editor — full screen.
+    var quantity by rememberSaveable(fullDraftKey) { mutableStateOf(1) }
+    val quick = batchSave != null
     FullScreenSurface(
-        onDismiss = requestDismiss,
-        title = "Add a dish",
+        onDismiss = { if (!saving) requestDismiss() },
+        title = if (quick) "Add food" else "Add a dish",
         actions = {
-            TextButton(onClick = requestDismiss) { Text("Cancel") }
+            TextButton(onClick = requestDismiss, enabled = !saving) { Text("Cancel") }
             TextButton(onClick = {
                 nameError = name.isBlank()
                 weightError = !CookEntryValidation.isOptionalPositiveNumberValid(weight)
                 val invalidAmounts = preparationItems.any { !CookEntryValidation.isOptionalPositiveNumberValid(it.amountText) }
                 if (!nameError && !weightError && !invalidAmounts) {
+
+                    val food = currentDish().copy(name = name.trim(), preparationItems = preparationItems.filter { it.name.isNotBlank() })
+                    if (batchSave != null) {
+                        batchSave(List(quantity) { if (quantity == 1) food else food.copy(name = "${food.name} #${it + 1}") })
+                        return@TextButton
+                    }
                     draftStore.clear(fullDraftKey)
                     onSave(
                         currentDish().copy(
@@ -1437,7 +1478,12 @@ internal fun DishEditorDialog(
                         ),
                     )
                 }
-            }, modifier = Modifier.testTag("dish-save")) { Text("Add dish") }
+            }, enabled = !saving && (quantity == 1 || photoUris.isEmpty()), modifier = Modifier.testTag("dish-save")) { Text(when {
+                saving -> "Saving…"
+                !quick -> "Add dish"
+                quantity > 1 -> "Add $quantity foods"
+                else -> "Add food"
+            }) }
         },
     ) {
             Column(
@@ -1451,7 +1497,7 @@ internal fun DishEditorDialog(
                         resetToInitial()
                     })
                 }
-                TurnInBoxedField("Dish name") {
+                TurnInBoxedField(if (quick) "Food name" else "Dish name") {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it; nameError = false },
@@ -1462,8 +1508,24 @@ internal fun DishEditorDialog(
                         modifier = Modifier.fillMaxWidth().testTag("dish-name"),
                     )
                 }
+                if (quick) {
+                    saveFailure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (name.isBlank() && recentFoods.isNotEmpty()) {
+                        Text("Recently cooked", style = MaterialTheme.typography.labelLarge)
+                        recentFoods.take(3).forEach { recent ->
+                            TextButton({ name = recent; nameError = false }, Modifier.fillMaxWidth()) { Text(recent) }
+                        }
+                    }
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("Pieces", Modifier.weight(1f))
+                        TextButton({ quantity-- }, enabled = quantity > 1) { Text("−") }
+                        Text(quantity.toString())
+                        TextButton({ quantity++ }, Modifier.testTag("food-plus"), enabled = quantity < 99) { Text("+") }
+                    }
+                    if (quantity > 1) Text(if (photoUris.isEmpty()) "Each piece gets its own card and weight." else "Save one piece or remove photos to add multiple pieces.")
+                }
                 TextButton(onClick = { detailsExpanded = !detailsExpanded }, modifier = Modifier.testTag("dish-details-toggle")) {
-                    Text(if (detailsExpanded) "Hide food details" else "More food details")
+                    Text(if (detailsExpanded) "Hide food details" else if (quick) "Weight, ingredients & more" else "More food details")
                 }
 
                 if (detailsExpanded) {
