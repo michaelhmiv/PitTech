@@ -35,6 +35,7 @@ internal class TelemetryRuntime(private val context: Context, private val db: Pi
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connectors = ConcurrentHashMap<String, ReadOnlyTelemetryConnector>()
     private val recorder = TelemetryRecordingRepository(db)
+    fun probeKey(cook: String, source: TelemetrySource, channel: String) = recorder.channelKey(cook, source, channel)
     private val updateMutex = Mutex()
     private val activeCooks = db.cookDao().observeCooks().map { cooks -> cooks.filter { it.cook.status == CookStatus.ACTIVE }.map { it.cook.id }.toSet() }.distinctUntilChanged()
     val backgroundSessions = combine(store.profiles, activeCooks) { profiles, active ->
@@ -51,7 +52,21 @@ internal class TelemetryRuntime(private val context: Context, private val db: Pi
                 p.filter { it.monitoring && !it.onLogOnly && it.cookId in active && (visible || it.background && hosted) }
             }.collectLatest { profiles ->
                 supervisorScope {
-                    profiles.forEach { profile -> launch { collectProfile(profile) } }
+                    profiles.forEach { profile -> launch {
+                        var failures = 0
+                        while (isActive) {
+                            try {
+                                collectProfile(profile)
+                                break
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                failures++
+                                val retry = (failure as? TelemetryRequestException)?.retryAtMillis?.minus(clock())
+                                delay(TelemetryRecoveryPolicy.retryDelayMillis(failures, retry))
+                            }
+                        }
+                    } }
                 }
             }
         }
@@ -77,6 +92,7 @@ internal class TelemetryRuntime(private val context: Context, private val db: Pi
     private suspend fun collectProfile(profile: TelemetryProfile) {
         val cook = profile.cookId ?: return
         try {
+            for (id in profile.selectedDeviceIds) status(profile.id + ":" + id, "Connecting…")
             val connected = connector(profile)
             val bindings = profile.sources.filter { it.deviceId in profile.selectedDeviceIds }.map { TelemetryBinding(it, connected) }
             val coordinator = TelemetryCollectionCoordinator(recorder, clock = clock, onBatch = { source, batch -> publishBatch(profile, source, batch) }, onState = { source, message ->
@@ -90,7 +106,12 @@ internal class TelemetryRuntime(private val context: Context, private val db: Pi
         catch (error: Exception) {
             status(profile.id, error.message?.takeIf { error is TelemetryRequestException } ?: "Reconnect this connection in Devices.")
             if (error is IllegalArgumentException || error is TelemetryRequestException && error.kind in setOf(TelemetryFailureKind.AUTHORIZATION, TelemetryFailureKind.CONFIGURATION)) {
+                for (id in profile.selectedDeviceIds) status(profile.id + ":" + id,
+                    if (error is TelemetryRequestException && error.kind == TelemetryFailureKind.AUTHORIZATION) "Sign in again" else "Check settings")
                 store.profiles.value.firstOrNull { it.id == profile.id && it.generation == profile.generation }?.let { update(it.copy(monitoring = false)) }
+            } else {
+                for (id in profile.selectedDeviceIds) status(profile.id + ":" + id, "Reconnecting…")
+                throw error
             }
         }
     }
@@ -140,6 +161,8 @@ internal class TelemetryRuntime(private val context: Context, private val db: Pi
     }.getOrDefault(raw)
     suspend fun attach(profile: TelemetryProfile, cookId: String, source: TelemetrySource, assignments: Map<String, String?>) {
         val old = store.profiles.value.firstOrNull { it.id == profile.id } ?: profile
+        require(db.cookDao().getCook(cookId)?.status == CookStatus.ACTIVE)
+        require(old.generation == profile.generation && old.cookId == profile.cookId)
         if (old.cookId != null && old.cookId != cookId) {
             old.sources.filter { it.deviceId in old.selectedDeviceIds }.forEach { recorder.detach(old.cookId, it) }
         }

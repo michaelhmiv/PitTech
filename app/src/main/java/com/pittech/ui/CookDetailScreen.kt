@@ -1,5 +1,7 @@
 package com.pittech.ui
 
+import com.pittech.devices.readingAge
+
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.Manifest
@@ -514,6 +516,7 @@ fun CookDetailScreen(
         onDismissRequest = { if (!busy) showFinishConfirm = false },
         title = { Text("Finish meal", modifier = Modifier.testTag("finish-cook-dialog"), style = PitTechTextStyles.bannerTitle, color = pitTechTokens().ink) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("${data.dishes.size} foods · ${data.photos.size} photos")
             Text("End this meal and stop temperature recording? You can add notes, results and photos afterward.")
             val unfinished = FoodLivePresentation.phases(data, System.currentTimeMillis()).filter { it.phase != "done" }.mapNotNull { phase -> data.dishes.firstOrNull { it.id == phase.dishId }?.name }
             if (unfinished.isNotEmpty()) Text("No completion action recorded for ${unfinished.joinToString()}. You can still finish; their physical actions will stay as recorded.")
@@ -819,7 +822,7 @@ fun CookDetailScreen(
                 Text("Devices & connections", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 TextButton(onClick = { showConnections = false }) { Text("Done") }
             }
-            TelemetryConnectionsScreen(viewModel, Modifier.weight(1f))
+            TelemetryConnectionsScreen(viewModel, Modifier.weight(1f), data.cook.id)
         }
     }
     Scaffold(
@@ -976,6 +979,7 @@ fun CookDetailScreen(
                     alertsPanel = { CookAlertTools(data, viewModel, configuredOnly = null, focusedAlertId = alertFocusId) },
                     checklistPanel = { CookChecklistTools(data, viewModel) },
                     timersPanel = { MealActivityTimers(data.cook.id, data.dishes, data.cook.status != CookStatus.COMPLETED, viewModel) },
+                    monitor = { timestamp -> MonitorSummary(data, viewModel, timestamp, preferredTemperatureUnit) { showConnections = true } },
                     grillPanel = {
                         if (com.pittech.BuildConfig.TELEMETRY_BETA_ENABLED) CookTelemetryPanel(data, viewModel)
                         if (com.pittech.BuildConfig.CONTROLLER_TESTING_ENABLED || data.recording != null) CookGrillPanel(
@@ -987,6 +991,7 @@ fun CookDetailScreen(
                             { probe, dish -> viewModel.assignGrillProbe(data.cook.id, probe, dish) },
                             { policy -> if (data.recording == null) viewModel.configureGrillSampling(policy) else viewModel.configureCookSampling(data.cook.id, policy) },
                             { viewModel.readGrillNow(data.cook.id) },
+                            onDevices = { showConnections = true },
                         )
                     },
                     grillAvailable = com.pittech.BuildConfig.TELEMETRY_BETA_ENABLED || com.pittech.BuildConfig.CONTROLLER_TESTING_ENABLED || data.recording != null,
@@ -1274,6 +1279,7 @@ private fun LiveCookTab(
     alertsPanel: @Composable () -> Unit,
     checklistPanel: @Composable () -> Unit,
     timersPanel: @Composable () -> Unit,
+    monitor: @Composable (Long) -> Unit,
     grillPanel: @Composable () -> Unit,
     grillAvailable: Boolean,
     learningTools: @Composable () -> Unit,
@@ -1415,32 +1421,7 @@ private fun LiveCookTab(
                 accent = tokens.marigold,
             )
         }
-        val stalePit = pit?.takeIf {
-            data.recording?.status == com.pittech.data.CookRecordingEntity.RECORDING &&
-                it.sourceDeviceId == data.recording?.deviceId &&
-                now - it.measuredAtUtcMillis !in 0..com.pittech.devices.GrillSamplingPolicy.receiptWindow(it.samplingIntervalMillis)
-        }
-        stalePit?.let {
-            TurnInStatusStrip(
-                "Showing the last readings — last received " + formatTimeOfDay(it.measuredAtUtcMillis) + ". The cook keeps logging on the grill.",
-                accent = tokens.cobalt,
-            )
-        }
-        // 1.1: the verdict line — alerts, the stall, reminders, and pace
-        // merged into the one answer the spouse test asks for. The sources
-        // stay on the board underneath, unchanged.
-        liveVerdict?.let { verdict ->
-            TurnInCard(Modifier.fillMaxWidth().testTag("live-verdict")) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(verdict.headline, style = PitTechTextStyles.bodyEmphasis, modifier = Modifier.testTag("live-verdict-headline"))
-                    verdict.detail?.let { Text(it, style = PitTechTextStyles.body, color = tokens.inkMuted, modifier = Modifier.testTag("live-verdict-detail")) }
-                }
-            }
-        }
-        // E5: the plan rides on Live — during a planned cook, the
-        // day-board's lanes are the cook's own schedule strip, under the
-        // verdict and above the scoreboard.
-        planStrip?.let { (plan, timeline) -> PlanScheduleStrip(plan, timeline, now) }
+        monitor(now)
         Card(
             modifier = Modifier.fillMaxWidth().testTag("live-zone"),
             shape = RoundedCornerShape(18.dp),
@@ -1454,8 +1435,7 @@ private fun LiveCookTab(
                     Spacer(Modifier.weight(1f))
                     pit?.let {
                         Text(
-                            (if (data.recording?.status == com.pittech.data.CookRecordingEntity.RECORDING && it.sourceDeviceId == data.recording.deviceId && now - it.measuredAtUtcMillis in 0..com.pittech.devices.GrillSamplingPolicy.receiptWindow(it.samplingIntervalMillis)) "Received " else "Last received ") +
-                                formatTimeOfDay(it.measuredAtUtcMillis),
+                            (if (it.sourceDeviceId == null) "Manual pit · " else "Pit · ") + readingAge(now - it.measuredAtUtcMillis),
                             style = PitTechTextStyles.monoMeta, color = tokens.inkMuted,
                         )
                     }
@@ -1464,7 +1444,11 @@ private fun LiveCookTab(
                 // banner-900 numeral, mono set context, movement chip
                 // derived from the last two accepted readings.
                 fun trendOf(current: SensorReadingEntity?, previous: SensorReadingEntity?): Pair<String, Color>? {
-                    if (current == null || previous == null) return null
+                    if (current == null || previous == null || current.probeId != previous.probeId ||
+                        current.sourceDeviceId != previous.sourceDeviceId || current.qualityStatus != "valid" ||
+                        previous.qualityStatus != "valid" || current.measuredAtUtcMillis <= previous.measuredAtUtcMillis) return null
+                    if (current.sourceDeviceId != null && (current.samplingIntervalMillis == 0L ||
+                        now - current.measuredAtUtcMillis !in 0L..(current.samplingIntervalMillis * 3))) return null
                     val delta = com.pittech.devices.CookTelemetryPolicy.convert(current.value, current.unit, displayUnit) -
                         com.pittech.devices.CookTelemetryPolicy.convert(previous.value, previous.unit, displayUnit)
                     return when {
@@ -1524,14 +1508,16 @@ private fun LiveCookTab(
                     }
                     if (probeDish != null) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TurnInMetaLabel("Probe · " + probeDish.name)
-                                trendOf(probeReading, probePrevious)?.let { (label, fill) -> TurnInTrendChip(label, fill) }
-                            }
+                            TurnInMetaLabel("Probe · " + probeDish.name)
                             Text(
                                 if (probeValue != null) String.format(Locale.getDefault(), "%.0f", probeValue) + "°" else "—",
                                 style = PitTechTextStyles.scoreboard,
                             )
+                            trendOf(probeReading, probePrevious)?.let { (label, fill) -> TurnInTrendChip(label, fill) }
+                            probeReading?.let {
+                                Text((if (it.sourceDeviceId == null) "Manual · " else "") + readingAge(now - it.measuredAtUtcMillis),
+                                    style = PitTechTextStyles.monoMeta, color = tokens.inkMuted)
+                            }
                             targetValue?.let {
                                 Text("TARGET " + String.format(Locale.getDefault(), "%.0f", it) + "°", style = PitTechTextStyles.monoReadout, color = tokens.inkMuted)
                             }
@@ -1602,6 +1588,21 @@ private fun LiveCookTab(
                 }
             }
         }
+        // 1.1: the verdict line — alerts, the stall, reminders, and pace
+        // merged into the one answer the spouse test asks for. The sources
+        // stay on the board underneath, unchanged.
+        liveVerdict?.let { verdict ->
+            TurnInCard(Modifier.fillMaxWidth().testTag("live-verdict")) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(verdict.headline, style = PitTechTextStyles.bodyEmphasis, modifier = Modifier.testTag("live-verdict-headline"))
+                    verdict.detail?.let { Text(it, style = PitTechTextStyles.body, color = tokens.inkMuted, modifier = Modifier.testTag("live-verdict-detail")) }
+                }
+            }
+        }
+        // E5: the plan rides on Live — during a planned cook, the
+        // day-board's lanes are the cook's own schedule strip, under the
+        // verdict and above the scoreboard.
+        planStrip?.let { (plan, timeline) -> PlanScheduleStrip(plan, timeline, now) }
         // 1.3: the chart is the hero and a door — the same TemperatureChart
         // engine as the Charts tab, non-interactive here; the whole card
         // opens the full-screen chart (Spread 02). The old 140dp thumbnail
@@ -1757,17 +1758,20 @@ private fun LiveCookTab(
         // Panels in lifecycle order (PL-04), each with a state-summary
         // header (DD-2). The alert and playbook tools render ONCE here —
         // the old configured-only/full split instances are unified.
-        LivePanel(data.cook.id, "guidance", "Guidance", summaries.guidance) { guidancePanel() }
-        LivePanel(data.cook.id, "reminders", "Reminders",
-            if (pending.isEmpty()) "None pending" else "${pending.size} pending · next ${formatTimeOfDay(pending.first().dueAtUtcMillis)}") { remindersPanel() }
-        LivePanel(data.cook.id, "alerts", "Alerts", summaries.alerts, forceExpanded = alertFocused) { alertsPanel() }
-        LivePanel(data.cook.id, "overnight", "Overnight", summaries.overnight) { overnightPanel() }
-        LivePanel(data.cook.id, "checklist", "Checklist", summaries.checklist) { checklistPanel() }
-        LivePanel(data.cook.id, "timers", "Timers", summaries.timers) { timersPanel() }
-        if (grillAvailable) LivePanel(data.cook.id, "grill", "Grill & recording",
-            if (data.recording?.status == com.pittech.data.CookRecordingEntity.RECORDING) "Recording" else "Not recording") { grillPanel() }
-        LivePanel(data.cook.id, "targets", "Targets",
-            if (data.targets.isEmpty()) "No targets" else "${data.targets.size} set") {
+        LivePanel(data.cook.id, "activity", "Activity & reminders",
+            listOfNotNull(pending.takeIf { it.isNotEmpty() }?.let { "Next reminder " + formatTimeOfDay(it.first().dueAtUtcMillis) },
+                summaries.alerts, summaries.timers).joinToString(" · "), initiallyExpanded = false, forceExpanded = alertFocused) {
+            if (alertFocused) alertsPanel()
+            remindersPanel()
+            timersPanel()
+            if (!alertFocused) alertsPanel()
+            checklistPanel()
+            guidancePanel()
+        }
+        LivePanel(data.cook.id, "grill", "Monitoring & targets",
+            if (data.targets.isEmpty()) null else "${data.targets.size} targets", initiallyExpanded = false) {
+            if (grillAvailable) grillPanel()
+            overnightPanel()
             data.targets.forEach { target ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(target.targetType.replace('_', ' ') + ": " + target.value + " " + target.unit, modifier = Modifier.weight(1f))
@@ -1776,22 +1780,17 @@ private fun LiveCookTab(
             }
             OutlinedButton(onClick = onAddTarget, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Add target") }
         }
-        LivePanel(data.cook.id, "results", "Results",
-            if (data.results.isEmpty()) "Not recorded yet" else "Recorded") {
+        LivePanel(data.cook.id, "preparation", "Cook details & sharing",
+            "Started " + formatTimeOfDay(data.cook.startedAtUtcMillis), initiallyExpanded = false) {
             OutlinedButton(onClick = onResults, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("live-record-results")) {
                 Text(if (data.cook.status == CookStatus.COMPLETED) "Edit cook results" else "Record results")
             }
             learningTools()
-        }
-        LivePanel(data.cook.id, "export", "Export & share", null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onExport, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Export data files") }
                 OutlinedButton(onClick = onCopySetup, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Reuse setup") }
             }
             shareMealAction()
-        }
-        LivePanel(data.cook.id, "preparation", "Preparation details",
-            "${data.dishes.size} dish${if (data.dishes.size == 1) "" else "es"}", initiallyExpanded = false) {
             data.dishes.forEach { dish ->
                 Text(dish.name, style = MaterialTheme.typography.titleMedium)
                 dish.startingCondition?.let { Text("Starting condition: " + it) }
@@ -1801,9 +1800,6 @@ private fun LiveCookTab(
                         (item.amountValue?.let { " · " + it + " " + item.amountUnit.orEmpty() } ?: ""))
                 }
             }
-        }
-        LivePanel(data.cook.id, "details", "Cook details",
-            "Started " + formatTimeOfDay(data.cook.startedAtUtcMillis), initiallyExpanded = false) {
             Text("Started " + formatTimestamp(data.cook.startedAtUtcMillis), style = MaterialTheme.typography.bodySmall)
             data.cook.smokerName?.let { Text("Smoker: " + it) }
             data.cook.notes?.let { Text(it) }
@@ -1812,6 +1808,7 @@ private fun LiveCookTab(
             data.cook.outdoorTemperatureValue?.let { Text("Outdoor temperature: " + it + " " + data.cook.outdoorTemperatureUnit.orEmpty()) }
             data.cook.weatherNotes?.let { Text("Weather: " + it) }
             data.cook.windNotes?.let { Text("Wind: " + it) }
+            TextButton(onClick = onDelete, enabled = !busy) { Text("Delete cook") }
         }
         // TURN-IN: Finish and Pause ride the action placards above (the
         // `d12` grid) — the old end-of-scroll duplicates are retired so
@@ -1820,7 +1817,6 @@ private fun LiveCookTab(
         // the moment after finishing.
         if (data.cook.status == CookStatus.COMPLETED) OutlinedButton(onClick = onUndoFinish, enabled = !busy,
             modifier = Modifier.fillMaxWidth().testTag("live-undo-finish")) { Text("Undo finish") }
-        TextButton(onClick = onDelete, enabled = !busy) { Text("Delete cook") }
     }
 }
 @Composable

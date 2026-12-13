@@ -219,7 +219,7 @@ private struct RootPresentationModifier: ViewModifier {
                     initialSetup: (try? store.recipeStartSetup(title: start.title, revisionIds: start.revisionIds, sourceLabel: "From a shared Cook Pack · the recipes are saved in your Recipes"))
                         ?? CookSetupDraft(sourceLabel: "From a shared Cook Pack · the recipes are saved in your Recipes", title: start.title),
                     onStarted: { store.pendingStartedCookId = $0 }
-                ).modifier(ScreenshotTextSize())
+                ).environment(telemetry).modifier(ScreenshotTextSize())
             }
             .alert("Cook archive", isPresented: Binding(get: { store.archiveMessage != nil }, set: { if !$0 { store.archiveMessage = nil } })) {
                 Button("OK", role: .cancel) { store.archiveMessage = nil }
@@ -463,7 +463,7 @@ struct LiveZoneCard: View {
                     TurnInBannerText(cook.title)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
-                    Text(cook.status == "paused" ? "PAUSED" : "LIVE")
+                    Text(cook.status == "paused" ? "PAUSED" : "ACTIVE")
                         .font(PitTechFont.monoMeta)
                         .foregroundStyle(PitTechStyle.onAccent)
                         .padding(.horizontal, 8)
@@ -583,6 +583,58 @@ struct CookCard: View {
 /// cooking until "Begin preparation" is tapped, and leaving a changed
 /// setup keeps it as a draft on this phone, exactly like Android.
 struct StartCookSheet: View {
+    @Environment(NativeTelemetryRuntime.self) private var telemetry
+    @State private var foodOnNow = false
+    @State private var selectedProfile: String?
+    @State private var selectedDevice: String?
+    @State private var showDevices = false
+    @ViewBuilder private var deviceOptions: some View {
+        Section("Temperatures") {
+            ForEach(telemetry.profiles) { profile in
+                ForEach(profile.sources) { source in
+                    let selected = selectedProfile == profile.id && selectedDevice == source.id
+                    Button {
+                        selectedProfile = selected ? nil : profile.id
+                        selectedDevice = selected ? nil : source.id
+                    } label: {
+                        Label(source.label, systemImage: selected ? "checkmark.circle.fill" : "circle")
+                    }
+                }
+            }
+            Button("Connect or manage devices") { showDevices = true }
+        }
+    }
+
+    private func saveCook() {
+        let profile = telemetry.profiles.first { $0.id == selectedProfile }
+        let source = profile?.sources.first { $0.id == selectedDevice }
+        if selectedProfile != nil && source == nil {
+            error = "Device unavailable. Choose a device again."
+            return
+        }
+        if let profile, !profile.selected.isEmpty, store.library.cooks.contains(where: { $0.id == profile.cookId && $0.isActive }) {
+            error = "Device in use. Deselect it to continue manually or detach it in Devices."
+            return
+        }
+        do {
+            var draft = setup
+            if foodOnNow { draft.alreadyCooking = true; draft.foodOn = .now }
+            let id = try store.startCook(setup: draft)
+            if let profile, let source {
+                let dishes = store.dishRecords(id)
+                var assignments: [String: String?] = [:]
+                for channel in source.channels where channel.kind == .food {
+                    assignments.updateValue(dishes.count == 1 ? dishes.first?.id : nil, forKey: channel.id)
+                }
+                Task { @MainActor in
+                    do { try await telemetry.attach(profile, source: source, cook: id, assignments: assignments, store: store) }
+                    catch { store.archiveMessage = "Cook saved. Check your connection in Devices or log manually." }
+                }
+            }
+            onStarted(id)
+            dismiss()
+        } catch { self.error = error.localizedDescription }
+    }
     var onStarted: (String) -> Void = { _ in }
     @Environment(CookStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -612,9 +664,16 @@ struct StartCookSheet: View {
                     }
                 }
                 Section("Current stage") {
-                    Toggle("Already cooking", isOn: $setup.alreadyCooking)
+                    Picker("Timing", selection: Binding(get: { foodOnNow ? 1 : (setup.alreadyCooking ? 2 : 0) }, set: {
+                        foodOnNow = $0 == 1
+                        setup.alreadyCooking = $0 == 2
+                    })) {
+                        Text("Preparing").tag(0)
+                        Text("Food on now").tag(1)
+                        Text("Earlier").tag(2)
+                    }.pickerStyle(.segmented)
                     if setup.alreadyCooking { DatePicker("Actual Food on", selection: $setup.foodOn, in: ...Date.now) }
-                    else { Text("Preparing until you log Food on.") }
+                    else if !foodOnNow { Text("Preparing until you log Food on.") }
                 }
                 Section("Cook name") {
                     TextField("Cook name", text: $setup.title).accessibilityIdentifier("meal-title")
@@ -652,29 +711,24 @@ struct StartCookSheet: View {
                     }.disabled(newDishName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("cook-add-dish")
                 }
-                Section("Smoker") {
-                    TextField("Smoker or grill (optional)", text: $setup.smokerName).accessibilityIdentifier("cook-smoker")
-                }
-                Section("Starting setpoint") {
-                    TextField("Starting setpoint (optional)", text: $setup.setpointText)
-                        .keyboardType(.decimalPad).accessibilityIdentifier("cook-setpoint")
-                    Picker("Unit", selection: $setup.setpointUnit) {
-                        Text("°F").tag("°F"); Text("°C").tag("°C")
-                    }.pickerStyle(.segmented)
-                }
-                Section("Cook notes") {
-                    TextField("Cook notes (optional)", text: $setup.notes, axis: .vertical).accessibilityIdentifier("cook-notes")
-                }
-                Section("More cook details") {
-                    TextField("Fuel type", text: $setup.fuelType).accessibilityIdentifier("cook-fuel")
-                    TextField("Wood or pellet blend", text: $setup.woodBlend).accessibilityIdentifier("cook-wood-blend")
-                    TextField("Outdoor temperature", text: $setup.outdoorTemperatureText)
-                        .keyboardType(.decimalPad).accessibilityIdentifier("cook-outdoor-temperature")
-                    Picker("Outdoor unit", selection: $setup.outdoorTemperatureUnit) {
-                        Text("°F").tag("°F"); Text("°C").tag("°C")
-                    }.pickerStyle(.segmented)
-                    TextField("Weather", text: $setup.weather).accessibilityIdentifier("cook-weather")
-                    TextField("Wind or exposure", text: $setup.wind).accessibilityIdentifier("cook-wind")
+                deviceOptions
+                DisclosureGroup("Additional details") {
+                        TextField("Smoker or grill (optional)", text: $setup.smokerName).accessibilityIdentifier("cook-smoker")
+                        TextField("Starting setpoint (optional)", text: $setup.setpointText)
+                            .keyboardType(.decimalPad).accessibilityIdentifier("cook-setpoint")
+                        Picker("Unit", selection: $setup.setpointUnit) {
+                            Text("°F").tag("°F"); Text("°C").tag("°C")
+                        }.pickerStyle(.segmented)
+                        TextField("Cook notes (optional)", text: $setup.notes, axis: .vertical).accessibilityIdentifier("cook-notes")
+                        TextField("Fuel type", text: $setup.fuelType).accessibilityIdentifier("cook-fuel")
+                        TextField("Wood or pellet blend", text: $setup.woodBlend).accessibilityIdentifier("cook-wood-blend")
+                        TextField("Outdoor temperature", text: $setup.outdoorTemperatureText)
+                            .keyboardType(.decimalPad).accessibilityIdentifier("cook-outdoor-temperature")
+                        Picker("Outdoor unit", selection: $setup.outdoorTemperatureUnit) {
+                            Text("°F").tag("°F"); Text("°C").tag("°C")
+                        }.pickerStyle(.segmented)
+                        TextField("Weather", text: $setup.weather).accessibilityIdentifier("cook-weather")
+                        TextField("Wind or exposure", text: $setup.wind).accessibilityIdentifier("cook-wind")
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
@@ -686,6 +740,7 @@ struct StartCookSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(PitTechStyle.canvas.ignoresSafeArea())
+            .sheet(isPresented: $showDevices) { NativeTelemetryConnectionsView(runtime: telemetry) }
             .navigationTitle(setup.sourceLabel == nil ? "Start meal" : "Review meal setup")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -693,13 +748,7 @@ struct StartCookSheet: View {
                     Button("Cancel") { if dirty { confirmLeave = true } else { dismiss() } }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Begin preparation") {
-                        do {
-                            let id = try store.startCook(setup: setup)
-                            onStarted(id)
-                            dismiss()
-                        } catch { self.error = error.localizedDescription }
-                    }.accessibilityIdentifier("start-meal-save")
+                    Button(foodOnNow ? "Start cooking" : (setup.alreadyCooking ? "Save active cook" : "Begin preparation"), action: saveCook).accessibilityIdentifier("start-meal-save")
                 }
             }
             // PL-13: edits are kept as a draft on this phone as they

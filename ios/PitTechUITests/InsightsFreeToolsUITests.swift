@@ -95,7 +95,9 @@ final class InsightsFreeToolsUITests: XCTestCase {
         // Spritz: save without touching the prompt — still recorded.
         let live = app.segmentedControls.buttons["Live"]
         XCTAssertTrue(live.waitForExistence(timeout: 10))
-        live.tap()
+        XCTAssertTrue(wrapPicker.waitForNonExistence(timeout: 20))
+        if !live.isSelected { live.tap() }
+        XCTAssertTrue(live.isSelected)
         logEntry(action: "Spritz")
         let spritzPicker = app.descendants(matching: .any)["composer-spritz"].firstMatch
         XCTAssertTrue(spritzPicker.waitForExistence(timeout: 10))

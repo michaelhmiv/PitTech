@@ -130,6 +130,7 @@ class FlowingLiveScreenTest {
         Espresso.pressBack()
         // E3: the test alert ACTUALLY FIRES — the posted notification is
         // the evidence, not an in-app claim.
+        compose.onNodeWithTag("live-panel-grill", useUnmergedTree = true).performScrollTo().performClick()
         compose.onNodeWithTag("overnight-test-alert", useUnmergedTree = true).performScrollTo().performClick()
         val notifications = context.getSystemService(NotificationManager::class.java)
         compose.waitUntil(15_000) {

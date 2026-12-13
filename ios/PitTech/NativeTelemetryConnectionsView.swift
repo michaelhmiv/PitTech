@@ -75,7 +75,7 @@ struct NativeTelemetryConnectionsView: View {
                     if runtime.profiles.isEmpty { Section { Text(EmptyStateCopy.connectionsEmpty).font(PitTechFont.body) }.listRowBackground(PitTechStyle.surface) }
                 }
                 if step == 2 {
-                    if runtime.profiles.isEmpty { Section { Text("Connect a connection first (step 1), then attach it here.") }.listRowBackground(PitTechStyle.surface) }
+                    if runtime.profiles.isEmpty { Section { Text("Choose Connect to add your first device.") }.listRowBackground(PitTechStyle.surface) }
                     ForEach(runtime.profiles) { profile in
                         // TURN-IN (`d21` + `d11`): banner name, mono state,
                         // the watching switches and sampling in one section.
@@ -83,12 +83,14 @@ struct NativeTelemetryConnectionsView: View {
                             Text(runtime.messages[profile.id] ?? "Saved connection").font(PitTechFont.monoMeta).foregroundStyle(PitTechStyle.inkMuted)
                             if profile.provider.worksOffline { WorksOfflineBadge(provider: profile.provider) }
                             ForEach(profile.sources.filter { profile.selected.contains($0.id) }) { source in VStack(alignment: .leading) { Text(source.label).font(PitTechFont.bodyEmphasis); Button("Detach from meal") { do { try runtime.detach(profile, source: source, store: store) } catch { self.error = error.localizedDescription } }; Text(runtime.messages[profile.id + ":" + source.id] ?? "Waiting for a reading").font(PitTechFont.monoMeta).foregroundStyle(PitTechStyle.inkMuted) } }
-                            Toggle("Monitor temperatures", isOn: Binding(get: { profile.monitoring }, set: { value in var p = profile; p.monitoring = value; try? runtime.update(p) })).disabled(profile.cookId == nil || profile.selected.isEmpty)
-                            // PL-05: the dead toggle explains itself.
-                            if profile.cookId == nil || profile.selected.isEmpty { Text("Attach this connection to the cook first").font(PitTechFont.monoMeta).foregroundStyle(PitTechStyle.inkMuted) }
-                            Toggle("Only collect when I log", isOn: Binding(get: { profile.onLogOnly }, set: { value in var p = profile; p.onLogOnly = value; try? runtime.update(p) }))
-                            Picker("Sampling", selection: Binding(get: { profile.interval }, set: { value in var p = profile; p.interval = value; try? runtime.update(p) })) {
-                                Text("15 seconds").tag(15_000.0); Text("30 seconds").tag(30_000.0); Text("1 minute").tag(60_000.0); Text("5 minutes").tag(300_000.0)
+                            DisclosureGroup("Monitoring settings") {
+                                Toggle("Monitor temperatures", isOn: Binding(get: { profile.monitoring }, set: { value in var p = profile; p.monitoring = value; try? runtime.update(p) })).disabled(profile.cookId == nil || profile.selected.isEmpty)
+                                // PL-05: the dead toggle explains itself.
+                                if profile.cookId == nil || profile.selected.isEmpty { Text("Attach this connection to the cook first").font(PitTechFont.monoMeta).foregroundStyle(PitTechStyle.inkMuted) }
+                                Toggle("Only collect when I log", isOn: Binding(get: { profile.onLogOnly }, set: { value in var p = profile; p.onLogOnly = value; try? runtime.update(p) }))
+                                Picker("Sampling", selection: Binding(get: { profile.interval }, set: { value in var p = profile; p.interval = value; try? runtime.update(p) })) {
+                                    Text("15 seconds").tag(15_000.0); Text("30 seconds").tag(30_000.0); Text("1 minute").tag(60_000.0); Text("2 minutes").tag(120_000.0); Text("5 minutes").tag(300_000.0)
+                                }
                             }
                         } header: { TurnInBannerText(profile.provider.label + " · Beta") }
                             .listRowBackground(PitTechStyle.surface)

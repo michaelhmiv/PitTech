@@ -89,8 +89,12 @@ internal fun StartGrillRecordingPanel(state: PolarisMonitorState, enabled: Boole
                     Text("Save grill temperatures with this cook", modifier = Modifier.padding(top = 12.dp))
                 }
                 if (enabled) {
-                    GrillSamplingSelector(state.sampling, !state.busy && state.lockedDeviceId == null, onSampling)
-                    RecordingPowerOptions(state.sampling.mode)
+                    var advanced by remember { mutableStateOf(false) }
+                    TextButton({ advanced = !advanced }, Modifier.testTag("sampling-options")) { Text("Monitoring · " + state.sampling.label) }
+                    if (advanced) {
+                        GrillSamplingSelector(state.sampling, !state.busy && state.lockedDeviceId == null, onSampling)
+                        RecordingPowerOptions(state.sampling.mode)
+                    }
                     ProbeDishSelector("Probe 1", probe1, dishes, "cook-probe1", onProbe1)
                     if ((state.selectedDevice?.probeCount ?: 2) >= 2) ProbeDishSelector("Probe 2", probe2, dishes, "cook-probe2", onProbe2)
                     if ((state.selectedDevice?.probeCount ?: 2) >= 3) ProbeDishSelector("Probe 3", probe3, dishes, "cook-probe3", onProbe3)
@@ -102,7 +106,7 @@ internal fun StartGrillRecordingPanel(state: PolarisMonitorState, enabled: Boole
 }
 
 @Composable
-internal fun CookGrillPanel(data: CookDetailData, state: PolarisMonitorState, running: Boolean, busy: Boolean, onAttach: () -> Unit, onResume: () -> Unit, onPause: () -> Unit, onStop: () -> Unit, onAssign: (String, String?) -> Unit, onSampling: (GrillSamplingPolicy) -> Unit = {}, onReadNow: () -> Unit = {}) {
+internal fun CookGrillPanel(data: CookDetailData, state: PolarisMonitorState, running: Boolean, busy: Boolean, onAttach: () -> Unit, onResume: () -> Unit, onPause: () -> Unit, onStop: () -> Unit, onAssign: (String, String?) -> Unit, onSampling: (GrillSamplingPolicy) -> Unit = {}, onReadNow: () -> Unit = {}, onDevices: () -> Unit = {}) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var assignmentsOpen by remember { mutableStateOf(false) }
     val owner = LocalLifecycleOwner.current
@@ -116,7 +120,11 @@ internal fun CookGrillPanel(data: CookDetailData, state: PolarisMonitorState, ru
         if (data.cook.status != CookStatus.COMPLETED) Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Automatic temperature recording", style = MaterialTheme.typography.titleMedium)
-                Text(if (state.selectedDevice != null) "Attach ${state.selectedDevice!!.name} to this cook." else "Connect and select a grill in Devices, then attach it here.", style = MaterialTheme.typography.bodySmall)
+                if (state.selectedDevice == null || !state.authenticated || !state.sessionSaved) {
+                    OutlinedButton(onDevices, Modifier.fillMaxWidth()) { Text("Connect a grill") }
+                    return@Column
+                }
+                Text("Attach ${state.selectedDevice!!.name} to this cook.", style = MaterialTheme.typography.bodySmall)
                 if (com.pittech.BuildConfig.CONTROLLER_TESTING_ENABLED && state.selectedDevice != null && state.authenticated) {
                     GrillSamplingSelector(state.sampling, !busy, onSampling)
                     RecordingPowerOptions(state.sampling.mode)

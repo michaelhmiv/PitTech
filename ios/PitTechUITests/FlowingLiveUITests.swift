@@ -485,6 +485,7 @@ final class FlowingLiveUITests: XCTestCase {
         // after the chart sheet's dismissal churn — it takes the
         // settled-position gate too. Its receipt is the existing
         // assert below: the sent confirmation must appear.
+        XCTAssertTrue(tapBoardElementWhenSettled(app.buttons["live-panel-monitoring"], app: app))
         let testAlert = app.buttons["overnight-test-alert"]
         XCTAssertTrue(tapBoardElementWhenSettled(testAlert, app: app), "overnight test alert button never settled into the tappable band")
         XCTAssertTrue(app.staticTexts["overnight-test-sent"].waitForExistence(timeout: 10))

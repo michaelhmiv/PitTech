@@ -157,7 +157,7 @@ class PitTechUserFlowsTest {
         composeRule.onNodeWithTag("dish-cut").performTextInput("Whole packer")
         composeRule.onNodeWithTag("dish-weight").performTextInput("0")
         composeRule.onNodeWithTag("dish-save").performClick()
-        composeRule.onNodeWithText("Use a positive number.").assertIsDisplayed()
+        composeRule.onNodeWithText("Use a positive number.").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("dish-weight").performTextClearance()
         composeRule.onNodeWithTag("dish-weight").performTextInput("12.5")
@@ -191,6 +191,7 @@ class PitTechUserFlowsTest {
 
         composeRule.onNodeWithTag("cook-title").performTextClearance()
         composeRule.onNodeWithTag("cook-title").performTextInput("Saturday brisket")
+        composeRule.onNodeWithTag("cook-more-details").performScrollTo().performClick()
         composeRule.onNodeWithTag("cook-smoker").performTextInput("Pit Boss Austin XL")
         composeRule.onNodeWithTag("cook-setpoint").performTextInput("0")
         composeRule.onNodeWithTag("cook-save").assertIsNotEnabled()
@@ -305,7 +306,9 @@ class PitTechUserFlowsTest {
         composeRule.onNodeWithText("Starting condition: Refrigerated").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("live-panel-preparation").performScrollTo().performClick()
         assertTrue(composeRule.onAllNodesWithText("Starting condition: Refrigerated").fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("live-panel-preparation").performScrollTo().performClick()
         composeRule.onNodeWithText("Export data files").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("live-panel-grill").performScrollTo().performClick()
         composeRule.onNodeWithText("Add target").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Brisket resting").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("All photos (2)").performScrollTo().assertIsDisplayed().performClick()
@@ -521,6 +524,7 @@ class PitTechUserFlowsTest {
         composeRule.onNodeWithTag("chart-x-axis").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("cook-tab-live", useUnmergedTree = true).performClick()
         saveScreenshot("cook-live-actions")
+        if (composeRule.onAllNodesWithTag("live-record-results").fetchSemanticsNodes().isEmpty()) composeRule.onNodeWithTag("live-panel-preparation").performScrollTo().performClick()
         composeRule.onNodeWithTag("live-record-results").performScrollTo().performClick()
         waitForText("Record results")
         composeRule.onNodeWithTag("result-final-temperature").performScrollTo().performTextInput("0")
@@ -584,6 +588,7 @@ class PitTechUserFlowsTest {
         composeRule.onNodeWithTag("start-cook").performClick()
         composeRule.onNodeWithTag("cook-title").performTextClearance()
         composeRule.onNodeWithTag("cook-title").performTextInput("Draft night ribs")
+        composeRule.onNodeWithTag("cook-more-details").performScrollTo().performClick()
         composeRule.onNodeWithTag("cook-smoker").performTextInput("Kettle")
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("Go back").performClick()
@@ -749,6 +754,7 @@ class PitTechUserFlowsTest {
         captureCurrentScreen("cook-results-timeline")
         // Undo finish lives on the finished cook, not only after finishing.
         composeRule.onNodeWithTag("cook-tab-live", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("live-panel-preparation").performScrollTo().performClick()
         composeRule.onNodeWithText("Delete cook").performScrollTo()
         composeRule.onNodeWithTag("live-undo-finish").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 10_000) {

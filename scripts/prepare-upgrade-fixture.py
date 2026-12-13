@@ -26,3 +26,11 @@ if needle in text:
     application.write_text(text.replace(needle, replacement))
 elif 'Class.forName("com.pittech.devices.UpgradeRecordingFixture")' not in text:
     raise SystemExit("The previous APK's fixture injection point changed; inspect it before upgrading.")
+
+# The previous APK's form can scroll the validation message under the keyboard.
+# Keep its own test and UI, scrolling the message into view before asserting it.
+flows = previous / "app/src/androidTest/java/com/pittech/PitTechUserFlowsTest.kt"
+if flows.exists():
+    old = 'onNodeWithText("Use a positive number.").assertIsDisplayed()'
+    new = 'onNodeWithText("Use a positive number.").performScrollTo().assertIsDisplayed()'
+    flows.write_text(flows.read_text().replace(old, new))

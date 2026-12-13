@@ -25,6 +25,8 @@ class GuidanceScreenTest {
         }
         compose.waitUntil(15_000) { compose.onAllNodesWithText("Guided brisket").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Guided brisket").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("live-panel-activity", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("live-panel-activity", useUnmergedTree = true).performScrollTo().performClick()
         // next-action-card, guidance-done and view-plan all live inside the
         // guidance TurnInCard — a Material3 Card, whose semantics merge its
         // descendants. In the merged tree the tagged nodes are folded into

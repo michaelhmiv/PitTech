@@ -73,8 +73,8 @@ class ConnectedCookScreenTest {
             runBlocking(Dispatchers.IO) { app.database.cookDao().getAllSensorReadings().isNotEmpty() }
         }
         dismissCookNotice()
-        // Slice 2 (#172 PL-04): the grill panel is a default-expanded Live
-        // panel now; the old "Cook tools" toggle no longer exists.
+        compose.onNodeWithTag("monitor-summary").assertExists()
+        compose.onNodeWithTag("live-panel-grill").performScrollTo().performClick()
         compose.onNodeWithTag("cook-grill-live").assertExists()
         compose.onNodeWithTag("cook-reading-chamber").assertExists()
         val screenshot = File(app.filesDir, "pittech-ui-test/connected-cook-live.png").apply { parentFile?.mkdirs() }
@@ -110,6 +110,7 @@ class ConnectedCookScreenTest {
         compose.waitUntil(15_000) { fake?.state?.value?.selectedDevice != null }
         compose.onNodeWithTag("start-cook").performClick()
         compose.onNodeWithTag("cook-record-grill").performScrollTo().performClick()
+        compose.onNodeWithTag("sampling-options").performScrollTo().performClick()
         compose.onNodeWithTag("recording-power-warning").assertExists()
         selectSampling("grill-sampling-on-log")
         compose.onNodeWithTag("recording-log-only-info").assertExists()
@@ -117,8 +118,7 @@ class ConnectedCookScreenTest {
         compose.waitUntil(10_000) { runBlocking(Dispatchers.IO) { app.database.recordingDao().getActiveRecording()?.samplingMode == "on_log" } }
         assertFalse(app.recordingServiceRunning.value)
         assertTrue(runBlocking(Dispatchers.IO) { app.database.cookDao().getAllSensorReadings().isEmpty() })
-        // Slice 2 (#172 PL-04): grill controls live in the default-expanded
-        // Grill & recording panel; no tools toggle to open first.
+        compose.onNodeWithTag("monitor-summary").assertExists()
         val before = backend.calls.get()
         logInitialFoodOn()
         openAction("wrap")
@@ -129,6 +129,7 @@ class ConnectedCookScreenTest {
         assertTrue(com.pittech.data.TemperatureContext.decode(wrap.temperatureContextJson).isNotEmpty())
         assertTrue(runBlocking(Dispatchers.IO) { app.database.cookDao().getAllSensorReadings().all { it.samplingIntervalMillis == 0L } })
         assertNull(fake!!.state.value.nextPollAtMillis)
+        compose.onNodeWithTag("live-panel-grill").performScrollTo().performClick()
         selectSampling("grill-sampling-60000")
         compose.waitUntil(15_000) { app.recordingServiceRunning.value }
         selectSampling("grill-sampling-on-log")

@@ -703,7 +703,18 @@ class CooksViewModel(
         onRecorded(result.event.id)
     }
 
-    fun startCook(draft: NewCookDraft) = perform {
+    fun startCook(draft: NewCookDraft) = startMonitoredCook(draft, null, null)
+
+    internal fun startMonitoredCook(draft: NewCookDraft, profileId: String?, deviceId: String?) = perform {
+        val profile = telemetry.store.profiles.value.firstOrNull { it.id == profileId }
+        val source = profile?.sources?.firstOrNull { it.deviceId == deviceId }
+        if (profileId != null) {
+            require(profile != null && source != null) { "Device unavailable. Choose another device or continue manually." }
+            val prior = profile.cookId?.let { app.database.cookDao().getCook(it) }
+            require(prior == null || prior.status == com.pittech.data.CookStatus.COMPLETED || profile.selectedDeviceIds.isEmpty()) {
+                "This device belongs to an unfinished cook. Deselect it and move it from Devices after starting."
+            }
+        }
         if (draft.recordGrill) require(app.grillMonitor.state.value.authenticated && app.grillMonitor.state.value.selectedDevice != null) { "Choose a connected grill in Devices before starting automatic recording." }
         val selected = app.grillMonitor.state.value.selectedDevice
         val resolved = if (draft.recordGrill && draft.smokerName.isBlank()) draft.copy(smokerName = selected?.name.orEmpty()) else draft
@@ -714,6 +725,18 @@ class CooksViewModel(
         _selectedCookId.value = cookId
         _savedCookId.value = cookId
         _notice.value = "Cook saved on this phone."
+        if (source != null && profile != null) {
+            val onlyDish = app.database.cookDao().getDishesForCook(cookId).singleOrNull()
+            try {
+                val food = source.channels.filter { it.kind == com.pittech.devices.TelemetryKind.FOOD }
+                telemetry.attach(profile, cookId, source, food.associate { it.id to onlyDish?.id })
+                if (food.isNotEmpty() && onlyDish == null) _notice.value = "Choose food for each probe in Devices."
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _notice.value = "Cook saved. Check the connection in Devices or log manually."
+            }
+        }
         if (draft.recordGrill) {
             val dishes = app.database.cookDao().getDishesForCook(cookId)
             attachSelectedGrill(cookId, draft.setpointUnit, mapOf("probe1" to draft.probe1DishIndex?.let { dishes.getOrNull(it)?.id }, "probe2" to draft.probe2DishIndex?.let { dishes.getOrNull(it)?.id },

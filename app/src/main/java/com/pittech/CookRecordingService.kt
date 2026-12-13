@@ -93,7 +93,16 @@ class CookRecordingService : Service() {
                             if (System.currentTimeMillis() - last > GrillSamplingPolicy.receiptWindow(current.samplingIntervalMillis)) app.recordingRepository.markGap(recording.cookId, "Waiting for cloud readings. Missing periods are not filled in.")
                             app.alertRepository.reconcile(this@CookRecordingService, recording.cookId)
                             app.reminderRepository.reconcile(this@CookRecordingService, recording.cookId)
-                            val values = app.database.cookDao().observeSensorReadings(recording.cookId).first().filter { it.qualityStatus == "valid" && it.measurementType != "setpoint" }.groupBy { it.probeName }.mapNotNull { (_, rows) -> rows.maxByOrNull { it.measuredAtUtcMillis } }.joinToString { "${it.probeName} ${it.value.toInt()} ${it.unit}" }
+                            val values = app.database.cookDao().observeSensorReadings(recording.cookId).first()
+                                .filter { it.sourceDeviceId == current.deviceId && it.measurementType != "setpoint" }
+                                .groupBy { it.probeId }.values.joinToString { rows ->
+                                    val row = rows.maxBy { it.measuredAtUtcMillis }
+                                    val age = System.currentTimeMillis() - row.measuredAtUtcMillis
+                                    val health = com.pittech.devices.signalState(age, current.samplingIntervalMillis,
+                                        if (current.gapStartedAtUtcMillis != null || row.qualityStatus != "valid") "Unavailable or stale" else "Connected", true)
+                                    if (health == "Live") "${row.probeName} ${row.value.toInt()} ${row.unit}"
+                                    else "${row.probeName} · $health"
+                                }
                             val age = (System.currentTimeMillis() - last).coerceAtLeast(0) / 60_000
                             val plan = app.companionRepository.plan(recording.cookId)
                             val next = plan?.book?.steps?.firstOrNull { (plan.progress[it.id]?.status ?: "pending") == "pending" }?.title
@@ -155,6 +164,36 @@ class CookRecordingService : Service() {
             scope.launch {
                 coroutineScope {
                     launch { while (kotlinx.coroutines.currentCoroutineContext().isActive) { renewWakeLease(); delay(60_000L) } }
+                    launch {
+                        while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                            delay(30_000L)
+                            if (app.database.recordingDao().getActiveRecording() != null) continue
+                            val runtime = app.telemetryRuntime
+                            val lines = mutableListOf<String>()
+                            for (profile in runtime.store.profiles.value) {
+                                val cook = profile.cookId ?: continue
+                                if (!profile.background || !profile.monitoring || profile.onLogOnly ||
+                                    app.database.cookDao().getCook(cook)?.status != com.pittech.data.CookStatus.ACTIVE) continue
+                                val rows = app.database.cookDao().observeSensorReadings(cook).first()
+                                    .filter { it.samplingIntervalMillis > 0 }.groupBy { it.probeId }
+                                for (source in profile.sources.filter { it.deviceId in profile.selectedDeviceIds }) {
+                                    val key = profile.id + ":" + source.deviceId
+                                    val state = runtime.states.value[key]
+                                    for (channel in source.channels.filter { it.kind != com.pittech.devices.TelemetryKind.SETPOINT }) {
+                                        val row = rows[runtime.probeKey(cook, source, channel.id)]?.maxByOrNull { it.measuredAtUtcMillis }
+                                        val age = row?.let { System.currentTimeMillis() - it.measuredAtUtcMillis }
+                                        val status = com.pittech.devices.signalState(age, profile.intervalMillis,
+                                            if (state?.startsWith("Connected") == true) runtime.states.value[key + ":" + channel.id] else state, true)
+                                        val value = if (status == "Live" && row != null && age != null)
+                                            "${row.value.toInt()} ${row.unit} · ${com.pittech.devices.readingAge(age)}" else status
+                                        lines.add("${source.label} · ${channel.name} · $value")
+                                    }
+                                }
+                            }
+                            if (lines.isNotEmpty()) getSystemService(NotificationManager::class.java)
+                                .notify(NOTIFICATION_ID, telemetryNotification(lines.joinToString("\n")))
+                        }
+                    }
                     app.telemetryRuntime.backgroundSessions.collect { requested ->
                         if (!requested && app.database.recordingDao().getActiveRecording() == null) stopSelf()
                     }
@@ -163,9 +202,9 @@ class CookRecordingService : Service() {
         }
         return START_STICKY
     }
-    private fun telemetryNotification() = NotificationCompat.Builder(this, CHANNEL)
+    private fun telemetryNotification(summary: String = "Waiting for temperatures · Tap to view your cook") = NotificationCompat.Builder(this, CHANNEL)
         .setSmallIcon(R.drawable.ic_stat_pittech).setContentTitle("PitTech · monitoring temperatures")
-        .setContentText("Read-only temperature recording is active. Tap to view your cook.")
+        .setContentText(summary).setStyle(NotificationCompat.BigTextStyle().bigText(summary))
         .setOngoing(true).setOnlyAlertOnce(true)
         .setContentIntent(PendingIntent.getActivity(this, 9501, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         .addAction(0, "Pause monitoring", PendingIntent.getService(this, 9503,

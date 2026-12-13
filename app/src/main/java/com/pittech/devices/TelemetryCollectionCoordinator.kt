@@ -48,6 +48,11 @@ internal class TelemetryCollectionCoordinator(
                 val initial = connector.snapshot(source.deviceId)
                 onBatch(source, initial)
                 recorder.ingest(cookId, source, initial, maxOf(intervalMillis, connector.minimumIntervalMillis))
+                onState(source, when {
+                    initial.none { TelemetryNormalizer.normalize(it) != null } -> "Unavailable or stale"
+                    historyUnavailable -> "Connected · history unavailable"
+                    else -> "Connected"
+                })
                 var lastAccepted = Long.MIN_VALUE
                 connector.observe(source.deviceId, maxOf(intervalMillis, connector.minimumIntervalMillis)).collect { batch ->
                     if (!recorder.isAttached(cookId, source)) throw CancellationException("Cook stopped or source detached")
@@ -61,6 +66,7 @@ internal class TelemetryCollectionCoordinator(
                         lastAccepted = now
                     }
                 }
+                onState(source, "Reconnecting…")
                 // A finite stream closing is a disconnect, not a reason to tight-loop.
                 delay(maxOf(5_000L, connector.minimumIntervalMillis))
             } catch (cancelled: CancellationException) {

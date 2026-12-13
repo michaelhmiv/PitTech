@@ -291,6 +291,9 @@ struct CookDetailView: View {
                             }
                             Picker("Cook section", selection: $section) { Text("Live").tag("Live"); Text("Timeline").tag("Timeline"); Text("Charts").tag("Charts") }.pickerStyle(.segmented)
                             RecipeGuideControl(cookId: cookId)
+                            if section == "Live" {
+                                RecipeGuideMilestones(cookId: cookId, compact: true) { section = "Timeline" }
+                            }
                             switch section {
                             case "Timeline": timelineContent
                             case "Charts": CookTemperatureChart(cookId: cookId) { event in section = "Timeline"; focused = event.id }
@@ -481,9 +484,46 @@ struct CookDetailView: View {
         draft = CookNoteDraft(cookId: cookId, dishId: scope, metadata: CookNoteMetadata(category: category, action: action), title: action.map { CookStore.actionLabel($0) } ?? "",
                               temperatures: category == "temperature" ? [NoteTemperatureDraft(unit: "°" + store.temperatureUnit, dishId: scope)] : [])
     }
+    private func sensorSummary(_ cook: CookRecord, now: Date) -> String {
+        let samples = readings.filter { $0.samplingInterval > 0 }
+        var lines: [String] = []
+        for profile in telemetry.profiles where profile.cookId == cookId {
+            for source in profile.sources where profile.selected.contains(source.id) {
+                let key = profile.id + ":" + source.id
+                let message = telemetry.messages[key]
+                lines.append(source.label)
+                for channel in source.channels where channel.kind != .setpoint {
+                    let id = NativeTelemetryIdentity.probe(cookId, source, channel.id)
+                    let latest = samples.filter { $0.probeId == id }.max { $0.measuredAt < $1.measuredAt }
+                    let age = latest.map { now.timeIntervalSince($0.measuredAt) }
+                    let status: String
+                    if message == "Sign in again" { status = "Sign in again" }
+                    else if cook.status != "active" || !profile.monitoring { status = "Paused" }
+                    else if profile.onLogOnly { status = "On demand" }
+                    else if message != "Connected" { status = message ?? "Waiting" }
+                    else if telemetry.messages[key + ":" + channel.id] != "Connected" { status = "Unavailable" }
+                    else if let age {
+                        status = NativeTelemetryRuntime.freshness(age: age, interval: profile.interval)
+                    } else { status = "Waiting" }
+                    let elapsed = age.map { $0 < 0 ? "Check clock" : ($0 < 60 ? "\(Int($0))s ago" : "\(Int($0 / 60))m ago") }
+                    let temperature = latest.map { String(format: "%.0f", displayTemp($0.value, $0.unit)) + "°" + store.temperatureUnit }
+                    lines.append([channel.name, temperature, status, elapsed].compactMap { $0 }.joined(separator: " · "))
+                }
+            }
+        }
+        return lines.isEmpty ? "Manual · Connect device" : lines.joined(separator: "\n")
+    }
+
     private func liveContent(_ cook: CookRecord) -> some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        TimelineView(.animation(minimumInterval: 1, paused: chartContext != nil)) { context in
             VStack(alignment: .leading, spacing: 12) {
+                if cook.status != "completed" {
+                    Button { showingDevices = true } label: {
+                        Text(sensorSummary(cook, now: context.date)).multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                    }.buttonStyle(.bordered).accessibilityIdentifier("monitor-summary")
+                }
+                liveZone(cook, now: context.date)
                 // 1.1: the verdict line — reminders and pace merged into
                 // the one answer at the top; sources stay underneath.
                 if let verdict = liveGuidance(cook, now: context.date).verdict {
@@ -503,7 +543,7 @@ struct CookDetailView: View {
                         .foregroundStyle(PitTechStyle.inkMuted)
                         .accessibilityIdentifier("live-alert-strip")
                 }
-                liveZone(cook, now: context.date)
+                CookGuidanceCard(cookId: cookId, now: context.date)
                 // 1.3: the chart is the hero and a door — the same chart
                 // engine, inert here; the whole card opens the full chart.
                 if !readings.isEmpty {
@@ -528,43 +568,25 @@ struct CookDetailView: View {
                 }
                 ForEach(store.dishRecords(cookId)) { dish in MealDishCard(cookId: cookId, dish: dish, now: context.date) { category, action in open(category: category, action: action, dishId: dish.id) } }
                 if cook.isActive { Button("Log preheat started") { open(category: "action", action: "preheat_start") }; Text("Preheat can overlap prep. Cooking starts at actual Food on.").font(.caption).foregroundStyle(.secondary) }
-                LivePanel(id: "guidance", title: "Guidance", summary: store.timingMode(cookId) == "explicit_phases" ? store.phaseSummary(cookId) : "Legacy timing") {
+                LivePanel(id: "activity", title: "Activity & reminders", summary: remindersSummary, initiallyExpanded: false) {
                     VStack(alignment: .leading, spacing: 12) {
-                        // #183: the guidance plan's next-action card —
-                        // renders only when the cook has a plan.
-                        CookGuidanceCard(cookId: cookId, now: context.date)
                         if let goal = store.serveGoal(cookId: cookId) {
                             ActiveServeGoalView(cookId: cookId, plan: goal)
                         }
                         MealRecipeActions(cookId: cookId)
-                        RecipeGuideMilestones(cookId: cookId, compact: true) { section = "Timeline" }
                     }
-                }
-                LivePanel(id: "reminders", title: "Reminders", summary: remindersSummary) {
                     Button("Meal reminders") { detailRoute = "reminders" }
+                    Button("Cook alerts") { detailRoute = "alerts" }.accessibilityIdentifier("live-cook-alerts")
+                    if cook.isActive { CookPrepChecklist(cookId: cookId) }
+                    MealActivityTimers(cookId: cookId)
                 }
-                // #183: the Cook Alerts panel — Android's Live alerts
-                // surface; the strip above carries the live state.
-                LivePanel(id: "alerts", title: "Alerts", summary: store.alertStripSummary(cookId: cookId)) {
-                    Button("Cook alerts") { detailRoute = "alerts" }
-                        .accessibilityIdentifier("live-cook-alerts")
+                LivePanel(id: "monitoring", title: "Monitoring & readings", summary: overnightSummary, initiallyExpanded: false) {
+                    Button("Manage devices") { showingDevices = true }
+                    if cook.isActive { overnightPanel(cook) }
+                    ForEach(readings.suffix(4).reversed()) { ReadingCard(reading: $0) }
                 }
-                if cook.isActive {
-                    LivePanel(id: "checklist", title: "Checklist") { CookPrepChecklist(cookId: cookId) }
-                }
-                LivePanel(id: "timers", title: "Timers") { MealActivityTimers(cookId: cookId) }
-                if cook.isActive {
-                    LivePanel(id: "overnight", title: "Overnight", summary: overnightSummary) { overnightPanel(cook) }
-                }
-                LivePanel(id: "results", title: "Results", summary: store.hasAnyDisplayableResults(cookId: cookId) ? "Recorded" : "Not recorded yet") {
+                LivePanel(id: "details", title: "Cook details & results", initiallyExpanded: false) {
                     Button(cook.isActive ? "Record results" : "Edit cook results") { showingResults = true }.accessibilityIdentifier("live-record-results")
-                }
-                LivePanel(id: "readings", title: "Latest readings") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(readings.suffix(4).reversed()) { ReadingCard(reading: $0) }
-                    }
-                }
-                LivePanel(id: "details", title: "Cook details", summary: "Session created \(cook.startedAt.formatted(date: .abbreviated, time: .shortened))", initiallyExpanded: false) {
                     VStack(alignment: .leading, spacing: 6) {
                         if let notes = cook.notes, !notes.isEmpty { Text(notes).font(.subheadline) }
                         Text("Session created \(cook.startedAt.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)

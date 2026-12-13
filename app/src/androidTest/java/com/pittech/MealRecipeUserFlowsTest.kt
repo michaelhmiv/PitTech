@@ -255,6 +255,8 @@ class MealRecipeUserFlowsTest {
         assertTrue(runBlocking(Dispatchers.IO) { app.database.cookDao().getAllCooks().none { it.status == CookStatus.ACTIVE } })
         shot("start-cook-review-recipes")
         compose.onNodeWithTag("cook-save").performClick()
+        waitFor("live-panel-activity")
+        compose.onNodeWithTag("live-panel-activity").performScrollTo().performClick()
         waitFor("meal-reminders")
         val meal = runBlocking(Dispatchers.IO) { app.database.cookDao().getAllCooks().single { it.status == CookStatus.ACTIVE } }
         val dishes = runBlocking(Dispatchers.IO) { app.database.cookDao().getDishesForCook(meal.id) }

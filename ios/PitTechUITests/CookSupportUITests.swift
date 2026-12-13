@@ -41,6 +41,9 @@ final class CookSupportUITests: XCTestCase {
 
     func testAlertStripAndAcknowledgeFromTheAlertsSurface() {
         let app = launch()
+        let panel = app.buttons["live-panel-activity"]
+        scrollTo(app, panel)
+        panel.tap()
         let strip = app.staticTexts["live-alert-strip"]
         XCTAssertTrue(strip.waitForExistence(timeout: 15))
         XCTAssertTrue(strip.label.contains("1 needs attention"))
@@ -66,6 +69,9 @@ final class CookSupportUITests: XCTestCase {
 
     func testLegacyReminderCheckInRecordsFromReminders() {
         let app = launch()
+        let panel = app.buttons["live-panel-activity"]
+        scrollTo(app, panel)
+        panel.tap()
         let open = app.buttons["Meal reminders"]
         scrollTo(app, open)
         XCTAssertTrue(open.exists)

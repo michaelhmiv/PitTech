@@ -959,6 +959,8 @@ final class MealRecipeFlowsTests: XCTestCase {
         // Discarding from the leave dialog is the explicit way to drop it.
         app.buttons["resume-setup"].tap()
         XCTAssertTrue(app.textFields["meal-title"].waitForExistence(timeout: 15))
+        let details = app.buttons["Additional details"].firstMatch
+        reveal(details, app: app); details.tap()
         let smoker = app.textFields["cook-smoker"]; reveal(smoker, app: app); smoker.tap(); smoker.typeText("Kettle")
         app.buttons["Cancel"].tap()
         XCTAssertTrue(app.buttons["setup-discard"].firstMatch.waitForExistence(timeout: 10))
@@ -974,15 +976,18 @@ final class MealRecipeFlowsTests: XCTestCase {
         let app = XCUIApplication(); app.launchArguments = ["--ui-test-reset", "--ui-test-empty"]; app.launch()
         let start = app.buttons["Start meal"]; XCTAssertTrue(start.waitForExistence(timeout: 15)); start.tap()
         XCTAssertTrue(app.textFields["meal-title"].waitForExistence(timeout: 15))
-        let expected = ["Current stage", "Cook name", "Dishes", "Smoker", "Starting setpoint", "Cook notes", "More cook details"]
+        let expected = ["Current stage", "Cook name", "Dishes", "Temperatures"]
         let fieldIds = ["cook-smoker", "cook-setpoint", "cook-notes", "cook-fuel", "cook-wood-blend", "cook-outdoor-temperature", "cook-weather", "cook-wind"]
         var seen: [String] = []
         var fieldsSeen: [String] = []
+        var detailsOpened = false
         // Harvest during the sweep: Form rows virtualize, so a field near
         // the top no longer exists once the sweep reaches the bottom —
         // first-appearance order is collected on the way down instead of
         // checking existence after the fact.
         for _ in 0..<14 {
+            let details = app.buttons["Additional details"].firstMatch
+            if !detailsOpened && details.isHittable { details.tap(); detailsOpened = true }
             for header in expected where !seen.contains(header) {
                 if app.staticTexts[header].exists { seen.append(header) }
             }
