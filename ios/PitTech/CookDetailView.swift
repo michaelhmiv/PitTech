@@ -291,6 +291,9 @@ struct CookDetailView: View {
                             }
                             Picker("Cook section", selection: $section) { Text("Live").tag("Live"); Text("Timeline").tag("Timeline"); Text("Charts").tag("Charts") }.pickerStyle(.segmented)
                             RecipeGuideControl(cookId: cookId)
+                            if section == "Live" {
+                                RecipeGuideMilestones(cookId: cookId, compact: true) { section = "Timeline" }
+                            }
                             switch section {
                             case "Timeline": timelineContent
                             case "Charts": CookTemperatureChart(cookId: cookId) { event in section = "Timeline"; focused = event.id }
@@ -573,7 +576,6 @@ struct CookDetailView: View {
                             ActiveServeGoalView(cookId: cookId, plan: goal)
                         }
                         MealRecipeActions(cookId: cookId)
-                        RecipeGuideMilestones(cookId: cookId, compact: true) { section = "Timeline" }
                     }
                     Button("Meal reminders") { detailRoute = "reminders" }
                     Button("Cook alerts") { detailRoute = "alerts" }.accessibilityIdentifier("live-cook-alerts")
