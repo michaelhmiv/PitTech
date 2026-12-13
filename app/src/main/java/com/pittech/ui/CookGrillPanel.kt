@@ -95,10 +95,12 @@ internal fun StartGrillRecordingPanel(state: PolarisMonitorState, enabled: Boole
                         GrillSamplingSelector(state.sampling, !state.busy && state.lockedDeviceId == null, onSampling)
                         RecordingPowerOptions(state.sampling.mode)
                     }
+                    if (dishes.isNotEmpty()) {
                     ProbeDishSelector("Probe 1", probe1, dishes, "cook-probe1", onProbe1)
                     if ((state.selectedDevice?.probeCount ?: 2) >= 2) ProbeDishSelector("Probe 2", probe2, dishes, "cook-probe2", onProbe2)
                     if ((state.selectedDevice?.probeCount ?: 2) >= 3) ProbeDishSelector("Probe 3", probe3, dishes, "cook-probe3", onProbe3)
                     if ((state.selectedDevice?.probeCount ?: 2) >= 4) ProbeDishSelector("Probe 4", probe4, dishes, "cook-probe4", onProbe4)
+                    }
                 }
             }
         }

@@ -70,12 +70,7 @@ private fun TurnInSelectableRow(label: String, selected: Boolean, onClick: () ->
     }
 }
 
-/**
- * PL-05 (#172): Devices mid-cook is ONE sheet with a visible 3-step stepper —
- * Connect → Attach → Assign — identical from Cook Detail and from More.
- * Attach/assign edits live in the runtime as drafts, so dismissing the sheet
- * never throws them away; a successful attach consumes the draft.
- */
+/** The same device list serves both Settings and a running cook. */
 @Composable
 internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Modifier = Modifier, cookId: String? = null) {
     val context = LocalContext.current
@@ -96,7 +91,7 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
             saved.copy(cookId = target, dishes = emptyMap()) else saved
     }
     val scope = rememberCoroutineScope()
-    var step by remember { mutableStateOf(initialDevicesStep(profiles.isNotEmpty())) }
+    var mapping by remember { mutableStateOf(false) }
     var assignProfileId by remember { mutableStateOf<String?>(null) }
     var add by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<TelemetryProfile?>(null) }
@@ -131,15 +126,13 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
         val existing = profile.cookId == cook && source.deviceId in profile.selectedDeviceIds
         val assignments = mapped.channels.filter {
             it.kind == TelemetryKind.FOOD && (!existing || it.id in draft.dishes)
-        }.associate { it.id to (if (it.id in draft.dishes) draft.dishes[it.id] else dishes.singleOrNull()?.id) }
+        }.associate { it.id to (if (it.id in draft.dishes) draft.dishes[it.id] else dishes.singleOrNull()?.takeIf { mapped.channels.count { ch -> ch.kind == TelemetryKind.FOOD } == 1 }?.id) }
         scope.launch {
             busy = true
             try {
                 runtime.attach(profile, cook, mapped, assignments)
-                if (advance && dishes.size != 1 && mapped.channels.any { it.kind == TelemetryKind.FOOD }) {
-                    assignProfileId = profile.id
-                    step = 3
-                }
+                mapping = false
+                error = null
             } catch (_: Exception) { error = "Unable to attach this device. Check that the meal is active." }
             finally { busy = false }
         }
@@ -162,7 +155,7 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
                 val code = result.data?.getStringExtra(HomeAssistantAuthorizationActivity.EXTRA_CODE)
                 if (p != null && code != null) scope.launch {
                     connecting = true; busy = true
-                    try { runtime.connectHomeAssistant(p, code); add = false; pending = null; dialogError = null; step = 2 }
+                    try { runtime.connectHomeAssistant(p, code); add = false; pending = null; dialogError = null; mapping = false }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (e: Exception) { dialogError = "Home Assistant sign-in could not finish. Check the server address and try again. Server: ${p.endpoint}" }
                     finally { connecting = false; busy = false }
@@ -178,49 +171,37 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
     }
     val tokens = pitTechTokens()
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val grill by viewModel.grillState.collectAsStateWithLifecycle()
+        if (com.pittech.BuildConfig.CONTROLLER_TESTING_ENABLED && grill.authenticated) {
+            grill.selectedDevice?.let { device ->
+                var now by remember { mutableStateOf(System.currentTimeMillis()) }
+                LaunchedEffect(device.id) { while (true) { kotlinx.coroutines.delay(5000); now = System.currentTimeMillis() } }
+                TurnInBannerText(device.name)
+                Text(grill.onlineLabel(now))
+                val sample = grill.latest
+                if (sample == null) Text("Waiting for a temperature")
+                else {
+                    val unit = if (sample.payload.values["tempUnit"] == 1.0) "°C" else "°F"
+                    Text((if (grill.readingsAreOld(now)) "Last known · " else "Received · ") + readingAge(now - sample.fetchedAtMillis))
+                    CookTelemetryPolicy.values(sample, unit).filter { it.type != "setpoint" }.forEach { value ->
+                        Text(value.name + " · " + if (value.quality == "valid") "${value.value.toInt()}$unit" else "No reading")
+                    }
+                }
+                if (cookId != null && grill.lockedDeviceId == null && grill.sessionSaved &&
+                    active.any { it.cook.id == cookId }) {
+                    val meal = active.first { it.cook.id == cookId }
+                    Button({ viewModel.attachGrill(cookId, meal.cook.initialSetpointUnit ?: "°F") }) { Text("Record with this grill") }
+                }
+            }
+        }
         ControllerEntry()
         // TURN-IN (`d08`): the board head — banner title, the app's own
         // read-only intro, and the §1.1.3 contract line the frames carry.
         TurnInBannerText("Temperature connections · Beta", style = PitTechTextStyles.bannerTitle, modifier = Modifier.testTag("telemetry-connections"))
         Text("Read-only · You can also log manually.", style = PitTechTextStyles.body, color = tokens.inkMuted)
-        // Tabs indicate location. Selecting one never certifies a connection.
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(1 to "Connect", 2 to "Attach", 3 to "Assign").forEach { (number, label) ->
-                val current = step == number
-                Surface(
-                    onClick = { step = number },
-                    modifier = Modifier.weight(1f).heightIn(min = 52.dp).testTag("telemetry-step-$number").semantics { this.selected = current },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (current) tokens.marigold else tokens.surface,
-                    contentColor = if (current) tokens.onAccent else tokens.ink,
-                    border = if (current) null else BorderStroke(1.dp, tokens.ruling),
-                ) {
-                    Box(Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        Text(label, style = PitTechTextStyles.bodyEmphasis, color = if (current) tokens.onAccent else tokens.ink)
-                    }
-                }
-            }
-        }
         error?.let { TurnInStatusStrip(it, tokens.flag) }
-        if (step == 1) {
-            profiles.forEach { profile ->
-                // TURN-IN (`d08`): one laminated card per connection —
-                // banner name, its state as a mono line, then Reconnect
-                // and Forget in their homes.
-                TurnInCard(Modifier.fillMaxWidth()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TurnInBannerText(profile.label + " · Beta")
-                        Text(states[profile.id] ?: "Saved connection", style = PitTechTextStyles.monoMeta, color = tokens.inkMuted)
-                        if (worksOffline(profile.provider)) WorksOfflineBadge(profile.provider)
-                        OutlinedButton(onClick = { scope.launch { busy = true; try { runtime.connect(profile, "", "") } catch (_: Exception) { dialogError = null; error = "Reconnect by entering your account credentials."; pending = profile; add = true } finally { busy = false } } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Reconnect") }
-                        TextButton(onClick = { scope.launch { runtime.remove(profile) } }, enabled = !busy) { Text("Forget connection", color = tokens.flag) }
-                    }
-                }
-            }
-            if (profiles.isEmpty()) TurnInCard(Modifier.fillMaxWidth()) { Text(EmptyStateCopy.CONNECTIONS_EMPTY, style = PitTechTextStyles.body) }
-        }
-        if (step == 2) {
-            if (profiles.isEmpty()) Text("Choose Connect to add your first device.")
+        if (!mapping) {
+            if (profiles.isEmpty()) Text("Add a connection to see temperatures here.")
             profiles.forEach { profile ->
                 val draft = selection(profile)
                 // TURN-IN (`d21` + `d11`): the profile is a laminated card;
@@ -246,17 +227,22 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
                             )
                         }
                         active.filter { cookId == null || it.cook.id == cookId }.forEach { meal -> FilterChip(selected = draft.cookId == meal.cook.id, onClick = { runtime.updateAssignmentDraft(draft.copy(cookId = meal.cook.id, dishes = emptyMap())) }, label = { Text(meal.cook.title) }) }
-                        if (active.isEmpty()) TurnInDashedCard(Modifier.fillMaxWidth()) { Text("Start a meal before attaching temperature probes.", style = PitTechTextStyles.body, color = tokens.inkMuted) }
+                        if (active.isEmpty()) TurnInDashedCard(Modifier.fillMaxWidth()) { Text("Ready for your next cook.", style = PitTechTextStyles.body, color = tokens.inkMuted) }
                         val attachedHere = draft.cookId == profile.cookId && draft.sourceId != null && draft.sourceId in profile.selectedDeviceIds
-                        if (attachedHere) {
-                            OutlinedButton({ assignProfileId = profile.id; step = 3 }, Modifier.fillMaxWidth()) { Text("Edit probes") }
+                        if (attachedHere && draft.cookId != null && active.any { it.cook.id == draft.cookId }) {
+                            OutlinedButton({ assignProfileId = profile.id; mapping = true }, Modifier.fillMaxWidth()) { Text("Edit probes") }
                         } else if (active.isNotEmpty()) {
                             Button(onClick = { attachDraft(profile, advance = true) }, enabled = !busy && draft.sourceId != null &&
-                                active.any { it.cook.id == draft.cookId }, modifier = Modifier.fillMaxWidth()) { Text("Attach to meal") }
+                                active.any { it.cook.id == draft.cookId }, modifier = Modifier.fillMaxWidth()) { Text("Start recording") }
                         }
                         var options by remember(profile.id) { mutableStateOf(false) }
                         TextButton({ options = !options }) {
                             Text(if (options) "Hide monitoring settings" else "Monitoring settings")
+                        }
+                        if (options) {
+                        OutlinedButton(onClick = { scope.launch { busy = true; try { runtime.connect(profile, "", "") } catch (_: Exception) { dialogError = null; error = "Reconnect by entering your account credentials."; pending = profile; add = true } finally { busy = false } } }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Reconnect") }
+                        TextButton(onClick = { scope.launch { runtime.remove(profile) } }, enabled = !busy) { Text("Forget connection", color = tokens.flag) }
+                            if (profile.sources.isNotEmpty()) TextButton({ assignProfileId = profile.id; mapping = true }) { Text("Configure channels") }
                         }
                         if (options) Surface(shape = RoundedCornerShape(14.dp), color = tokens.surfaceRaised, contentColor = tokens.ink, border = BorderStroke(1.dp, tokens.ruling), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -295,7 +281,8 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
                 }
             }
         }
-        if (step == 3) {
+        if (mapping) {
+            TextButton({ mapping = false }) { Text("Back to devices") }
             val assignable = profiles.filter { it.sources.isNotEmpty() }
             if (assignable.isEmpty()) Text("Nothing to assign yet. Connect a device and choose a cook first.")
             if (assignable.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -341,16 +328,16 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
                             if (kind == TelemetryKind.FOOD) ProbeDishSelector("Assign to food", if (draft.dishes.containsKey(channel.id)) draft.dishes[channel.id]
                         else if (draft.cookId != null && source.deviceId in profile.selectedDeviceIds && draft.cookId == profile.cookId)
                             prior.firstOrNull { it.endedAtUtcMillis == null && it.probeId == runtime.probeKey(draft.cookId, source, channel.id) }?.dishId
-                        else dishes.singleOrNull()?.id, dishes.map { it.id to it.name }, "telemetry-food-" + channel.id) { runtime.updateAssignmentDraft(draft.copy(dishes = draft.dishes + (channel.id to it))) }
+                        else dishes.singleOrNull()?.takeIf { mapped.channels.count { ch -> ch.kind == TelemetryKind.FOOD } == 1 }?.id, dishes.map { it.id to it.name }, "telemetry-food-" + channel.id) { runtime.updateAssignmentDraft(draft.copy(dishes = draft.dishes + (channel.id to it))) }
                         }
                     }
                 }
-                Text("Edits are kept as a draft if you leave — they apply when you attach.", style = PitTechTextStyles.body, color = tokens.inkMuted)
+                Text("Edits are kept as a draft if you leave — tap Apply assignments to save them.", style = PitTechTextStyles.body, color = tokens.inkMuted)
                 Button(onClick = { attachDraft(profile, advance = false) }, enabled = !busy && draft.sourceId != null && active.any { it.cook.id == draft.cookId }, modifier = Modifier.fillMaxWidth()) { Text("Apply assignments") }
             }
         }
         Button(onClick = { pending = null; dialogError = null; add = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("telemetry-add")) { Text("Add temperature connection") }
-        Text("Background monitoring uses a persistent notification and can increase battery use. Android may stop it; supported history is recovered after reconnecting, and other providers leave a gap.", style = PitTechTextStyles.body, color = tokens.inkMuted)
+        if (profiles.any { it.background }) Text("Background recording uses a notification. Android may interrupt recording.", style = PitTechTextStyles.body, color = tokens.inkMuted)
     }
     if (add) {
         var provider by remember { mutableStateOf(pending?.provider ?: "home_assistant") }
@@ -373,7 +360,7 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
                     catch (e: Exception) {
                         val message = if (e is TelemetryRequestException || e is IllegalArgumentException) e.message else "Connection failed. Check your account and network."
                         // PL-06: HA failures stay in this sheet, server URL attached, form intact.
-                        if (provider == "home_assistant") dialogError = "$message Server: ${p.endpoint}" else error = message
+                        if (provider == "home_assistant") dialogError = "$message Server: ${p.endpoint}" else dialogError = message
                     }
                     finally { busy = false }
                 }

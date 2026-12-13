@@ -152,7 +152,7 @@ internal class TelemetryRuntime(private val context: Context, private val db: Pi
                     endpointScope(other.endpoint) == endpointScope(profile.endpoint))
             } } }) {
             session.disconnect()
-            error("This device is already saved. Open its existing connection to reconnect.")
+            throw IllegalArgumentException("This device is already saved. Open its existing connection to reconnect.")
         }
         connectors.put(profile.id, session)?.disconnect()
         val missing = if (differentServer) emptyList() else profile.sources.filter { prior -> discovered.none { it.deviceId == prior.deviceId } }

@@ -34,6 +34,18 @@ final class NativeTelemetryTests: XCTestCase {
         XCTAssertEqual(try NativeTelemetryEndpoint.homeAssistant("https://ha.example.com:8123").host, "ha.example.com")
         for url in ["http://ha.example.com", "https://user:password@ha.example.com", "https://ha.example.com/api/services", "https://ha.example.com?target=other"] { XCTAssertThrowsError(try NativeTelemetryEndpoint.homeAssistant(url)) }
     }
+    @MainActor func testPiecesHaveIndependentIDsAndKeepTheExistingFood() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = CookStore(directory: folder)
+        store.startCook(title: "Sunday", firstDish: "Potatoes")
+        let cook = store.library.cooks[0].id
+        store.addDish(cookId: cook, name: "Boston butt", pieces: 2)
+        let items = store.dishRecords(cook)
+        XCTAssertEqual(Set(items.map(\.id)).count, 3)
+        XCTAssertEqual(Set(items.map(\.name)), Set(["Potatoes", "Boston butt #1", "Boston butt #2"]))
+    }
+
     @MainActor func testMixedSourceArchiveAndDelayedRoleHistoryRemainIdempotent() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -97,7 +97,7 @@ collect_evidence_and_stop() {
   set +e
   timeout 20 adb logcat -d -v threadtime > "$output_dir/logcat.txt" 2>&1
   if (( result != 0 )); then
-    for screenshot in reminder-after-log-now timeline-edit-dialog timeline-after-temperature-filter connected-cook-live connected-cook-final alert-routing guidance-plan prep-checklist food-first-live food-first-timeline food-first-note meal-preparation-note recipe-composed-live meal-finished-recipe-choice cook-pack-selective-preview cook-pack-saved-recipe cook-pack-recorded-history-preview show-guide-live show-guide-timeline show-guide-charts share-card-chart share-card-photo share-card-none share-card-relay share-card-preview telemetry-connections account-signed-in account-signed-out account-deletion-review account-deletion-complete sync-conflict-review community-report-saved community-report-status community-publisher-blocked public-detail public-selective-preview public-saved public-cook-review public-cook public-card public-fork-tweak public-plan-this publication-preview publication-complete publication-cookbook publication-owner-edit-preview publication-owner-draft-before-publish publication-owner-update-preview publication-failure source-change-review pro-paywall; do
+    for screenshot in ux-live ux-assigned ux-choose-food ux-connection ux-choose-probe ux-add-food reminder-after-log-now timeline-edit-dialog timeline-after-temperature-filter connected-cook-live connected-cook-final alert-routing guidance-plan prep-checklist food-first-live food-first-timeline food-first-note meal-preparation-note recipe-composed-live meal-finished-recipe-choice cook-pack-selective-preview cook-pack-saved-recipe cook-pack-recorded-history-preview show-guide-live show-guide-timeline show-guide-charts share-card-chart share-card-photo share-card-none share-card-relay share-card-preview telemetry-connections account-signed-in account-signed-out account-deletion-review account-deletion-complete sync-conflict-review community-report-saved community-report-status community-publisher-blocked public-detail public-selective-preview public-saved public-cook-review public-cook public-card public-fork-tweak public-plan-this publication-preview publication-complete publication-cookbook publication-owner-edit-preview publication-owner-draft-before-publish publication-owner-update-preview publication-failure source-change-review pro-paywall; do
       if timeout 10 adb shell run-as com.pittech.debug test -f "files/pittech-ui-test/${screenshot}.png"; then
         timeout 10 adb exec-out run-as com.pittech.debug cat "files/pittech-ui-test/${screenshot}.png" > "$output_dir/${screenshot}.png"
       fi
@@ -798,6 +798,7 @@ if [[ "$recording_passed_count" -ne "$recording_expected_count" ]] || ! grep -q 
   echo "Connected-cook instrumentation tests did not all pass." >&2
   exit 1
 fi
+for shot in ux-live ux-assigned ux-choose-food ux-connection ux-add-food; do pull_app_screenshot "$shot"; done
 if timeout 10 adb shell run-as com.pittech.debug test -f files/pittech-ui-test/connected-cook-live.png; then
   timeout 10 adb exec-out run-as com.pittech.debug cat files/pittech-ui-test/connected-cook-live.png > "$output_dir/connected-cook-live.png"
 fi
@@ -1011,6 +1012,7 @@ pull_app_screenshot cook-saved
 pull_app_screenshot settings-dark
 pull_app_screenshot guidance-plan
 pull_app_screenshot prep-checklist
+pull_app_screenshot ux-choose-probe
 pull_app_screenshot food-first-live
 pull_app_screenshot food-first-timeline
 pull_app_screenshot food-first-note
