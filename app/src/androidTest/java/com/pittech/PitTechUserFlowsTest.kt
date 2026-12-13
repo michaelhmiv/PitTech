@@ -157,7 +157,7 @@ class PitTechUserFlowsTest {
         composeRule.onNodeWithTag("dish-cut").performTextInput("Whole packer")
         composeRule.onNodeWithTag("dish-weight").performTextInput("0")
         composeRule.onNodeWithTag("dish-save").performClick()
-        composeRule.onNodeWithText("Use a positive number.").assertIsDisplayed()
+        composeRule.onNodeWithText("Use a positive number.").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("dish-weight").performTextClearance()
         composeRule.onNodeWithTag("dish-weight").performTextInput("12.5")
