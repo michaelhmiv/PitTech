@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.printToLog
@@ -62,6 +63,7 @@ class ConnectedCookScreenTest {
     }
     @Test fun startCookRecordingShowsLiveValuesAndWrapEntriesKeepTemperatureContext() {
         runBlocking(Dispatchers.IO) { app.database.clearAllTables() }
+        app.getSharedPreferences("cook-monitoring", 0).edit().clear().commit()
         val backend = CookRecordingFakeBackend()
         compose.runOnUiThread { fake = PrimePolarisMonitor(backend, CookRecordingFakeStore()); app.grillMonitorForTests = fake }
         compose.activityRule.scenario.recreate()
@@ -73,7 +75,40 @@ class ConnectedCookScreenTest {
             runBlocking(Dispatchers.IO) { app.database.cookDao().getAllSensorReadings().isNotEmpty() }
         }
         dismissCookNotice()
-        compose.onNodeWithTag("monitor-summary").assertExists()
+        fun evidence(name: String) {
+            compose.waitForIdle()
+            val file = File(app.filesDir, "pittech-ui-test/$name.png").apply { parentFile!!.mkdirs() }
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot().apply {
+                file.outputStream().use { compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                recycle()
+            }
+        }
+        compose.onNodeWithTag("monitor-summary").performScrollTo().assertIsDisplayed()
+        evidence("ux-live")
+        compose.onNodeWithTag("monitor-summary").performClick()
+        compose.onNodeWithText("Connection details").assertIsDisplayed()
+        evidence("ux-connection")
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithTag("live-add-dish").performScrollTo().performClick()
+        compose.onNodeWithTag("dish-name").performTextReplacement("Boston butt")
+        compose.onNodeWithTag("food-plus").performScrollTo().performClick()
+        evidence("ux-add-food")
+        compose.onNodeWithTag("dish-save").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Boston butt #2").fetchSemanticsNodes().isNotEmpty() }
+        dismissCookNotice()
+        val cookId = runBlocking(Dispatchers.IO) { app.database.recordingDao().getActiveRecording()!!.cookId }
+        val probe = runBlocking(Dispatchers.IO) { app.database.cookDao().getProbesForCook(cookId).first { it.name == "Probe 1" } }
+        val item = runBlocking(Dispatchers.IO) { app.database.cookDao().getDishesForCook(cookId).single { it.name == "Boston butt #1" } }
+        compose.onNodeWithTag("live-probe-" + probe.id).performScrollTo().performClick()
+        compose.onNodeWithTag("probe-food-" + item.id).performScrollTo().assertIsDisplayed()
+        evidence("ux-choose-food")
+        compose.onNodeWithTag("probe-food-" + item.id).performClick()
+        compose.waitUntil(10_000) { runBlocking(Dispatchers.IO) {
+            app.database.cookDao().getProbesForCook(cookId).any { it.id == probe.id && it.assignedDishId == item.id }
+        } }
+        dismissCookNotice()
+        compose.onNodeWithTag("monitor-summary").performScrollTo()
+        evidence("ux-assigned")
         compose.onNodeWithTag("live-panel-grill").performScrollTo().performClick()
         compose.onNodeWithTag("cook-grill-live").assertExists()
         compose.onNodeWithTag("cook-reading-chamber").assertExists()
@@ -104,6 +139,7 @@ class ConnectedCookScreenTest {
     }
     @Test fun loggingOnlyQueriesForANoteSavesFailuresAndSwitchesTheForegroundServiceOff() {
         runBlocking(Dispatchers.IO) { app.database.clearAllTables() }
+        app.getSharedPreferences("cook-monitoring", 0).edit().clear().commit()
         val backend = CookRecordingFakeBackend()
         compose.runOnUiThread { fake = PrimePolarisMonitor(backend, CookRecordingFakeStore()); app.grillMonitorForTests = fake }
         compose.activityRule.scenario.recreate()

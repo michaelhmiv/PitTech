@@ -69,7 +69,16 @@ import Observation
         else if profile.provider == .home_assistant || user.isEmpty { token = secret }
         else { token = try await NativeTelemetryHTTP().authenticate(profile.provider, user: user, password: secret) }
         let connector = try factory(profile, token: token)
-        let sources = try await connector.discover()
+        var seen = Set<String>()
+        let discovered = try await connector.discover()
+        let sources = discovered.filter { seen.insert($0.id).inserted }
+        for existing in profiles where existing.id != profile.id && existing.provider == profile.provider {
+            if profile.provider == .home_assistant && (try? NativeTelemetryEndpoint.homeAssistant(existing.endpoint)) != (try? NativeTelemetryEndpoint.homeAssistant(profile.endpoint)) { continue }
+            if sources.contains(where: { fresh in existing.sources.contains { $0.id == fresh.id && $0.scope == fresh.scope } }) {
+                connector.disconnect()
+                throw DuplicateCookDevice()
+            }
+        }
         discoverySettledProfiles.insert(profile.id)
         if !token.isEmpty { try vault.save(profile.id, token) }
         connectors[profile.id]?.disconnect(); connectors[profile.id] = connector
@@ -154,6 +163,16 @@ import Observation
             profiles[index] = profile; try persist()
         }
     }
+    private struct DuplicateCookDevice: LocalizedError {
+        var errorDescription: String? { "This device is saved. Reconnect from its existing connection." }
+    }
+
+    func refreshReadings(_ cook: String) async {
+        for profile in profiles where profile.cookId == cook && profile.monitoring {
+            await collect(profile, recover: false)
+        }
+    }
+
     func onLog(_ cook: String) async {
         await withTaskGroup(of: Void.self) { group in
             for profile in profiles where profile.cookId == cook && profile.monitoring && profile.onLogOnly { group.addTask { @MainActor [weak self] in await self?.collect(profile, recover: false) } }

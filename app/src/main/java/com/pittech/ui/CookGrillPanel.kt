@@ -95,10 +95,12 @@ internal fun StartGrillRecordingPanel(state: PolarisMonitorState, enabled: Boole
                         GrillSamplingSelector(state.sampling, !state.busy && state.lockedDeviceId == null, onSampling)
                         RecordingPowerOptions(state.sampling.mode)
                     }
+                    if (dishes.isNotEmpty()) {
                     ProbeDishSelector("Probe 1", probe1, dishes, "cook-probe1", onProbe1)
                     if ((state.selectedDevice?.probeCount ?: 2) >= 2) ProbeDishSelector("Probe 2", probe2, dishes, "cook-probe2", onProbe2)
                     if ((state.selectedDevice?.probeCount ?: 2) >= 3) ProbeDishSelector("Probe 3", probe3, dishes, "cook-probe3", onProbe3)
                     if ((state.selectedDevice?.probeCount ?: 2) >= 4) ProbeDishSelector("Probe 4", probe4, dishes, "cook-probe4", onProbe4)
+                    }
                 }
             }
         }
@@ -108,7 +110,6 @@ internal fun StartGrillRecordingPanel(state: PolarisMonitorState, enabled: Boole
 @Composable
 internal fun CookGrillPanel(data: CookDetailData, state: PolarisMonitorState, running: Boolean, busy: Boolean, onAttach: () -> Unit, onResume: () -> Unit, onPause: () -> Unit, onStop: () -> Unit, onAssign: (String, String?) -> Unit, onSampling: (GrillSamplingPolicy) -> Unit = {}, onReadNow: () -> Unit = {}, onDevices: () -> Unit = {}) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var assignmentsOpen by remember { mutableStateOf(false) }
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -170,10 +171,7 @@ internal fun CookGrillPanel(data: CookDetailData, state: PolarisMonitorState, ru
                         modifier = Modifier.testTag("cook-recording-toggle")) { Text(if (active) "Pause recording" else if (needsAttachment) "Attach grill & record" else "Resume recording") }
                     TextButton(onClick = onStop, enabled = !busy && recording.status != CookRecordingEntity.STOPPED, modifier = Modifier.testTag("cook-recording-stop")) { Text("Stop recording") }
                 }
-                TextButton(onClick = { assignmentsOpen = !assignmentsOpen }, modifier = Modifier.testTag("cook-probe-assignments")) { Text(if (assignmentsOpen) "Hide probe assignments" else "Assign probes to dishes") }
-                if (assignmentsOpen) sourceProbes.filter { it.measurementType == "food_probe" }.forEach { probe ->
-                    ProbeDishSelector(probe.name, probe.assignedDishId, data.dishes.map { it.id to it.name }, "assign-${probe.name.replace(' ', '-').lowercase(Locale.ROOT)}") { onAssign(probe.id, it) }
-                }
+
                 if (!active || loggingOnly) Text(recording.message, style = MaterialTheme.typography.bodySmall)
                 if (needsAttachment && !active) Text("Select a grill in Devices, then attach it here. Earlier readings keep their original grill and dish assignments.", style = MaterialTheme.typography.bodySmall)
                 RecordingPowerOptions(sampling.mode)

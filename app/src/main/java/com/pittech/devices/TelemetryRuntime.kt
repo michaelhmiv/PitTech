@@ -145,12 +145,21 @@ internal class TelemetryRuntime(private val context: Context, private val db: Pi
             source.copy(identityScope = source.identityScope,
                 channels = source.channels.map { ch -> saved?.channels?.firstOrNull { it.id == ch.id }?.let { ch.copy(kind = it.kind) } ?: ch })
         }
+        val duplicates = store.profiles.value.filter { it.id != profile.id && it.provider == profile.provider }
+        if (duplicates.any { other -> other.sources.any { prior -> discovered.any { fresh ->
+                fresh.deviceId == prior.deviceId && fresh.connectorId == prior.connectorId &&
+                    fresh.identityScope == prior.identityScope && (profile.provider != "home_assistant" ||
+                    endpointScope(other.endpoint) == endpointScope(profile.endpoint))
+            } } }) {
+            session.disconnect()
+            throw IllegalArgumentException("This device is already saved. Open its existing connection to reconnect.")
+        }
         connectors.put(profile.id, session)?.disconnect()
         val missing = if (differentServer) emptyList() else profile.sources.filter { prior -> discovered.none { it.deviceId == prior.deviceId } }
         missing.forEach { status(profile.id + ":" + it.deviceId, "Unavailable or stale") }
         if (differentServer) old?.cookId?.let { cook -> old.sources.filter { it.deviceId in old.selectedDeviceIds }.forEach { recorder.detach(cook, it) } }
         val configured = if (differentServer) profile.copy(cookId = null, selectedDeviceIds = emptySet(), monitoring = false) else profile
-        val saved = configured.copy(sources = discovered + missing, generation = (store.profiles.value.firstOrNull { it.id == profile.id }?.generation ?: profile.generation) + 1)
+        val saved = configured.copy(sources = discovered.distinctBy { it.deviceId } + missing, generation = (store.profiles.value.firstOrNull { it.id == profile.id }?.generation ?: profile.generation) + 1)
         store.save(saved); status(profile.id, "Connected · read-only")
         return saved
     }

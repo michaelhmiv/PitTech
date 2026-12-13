@@ -284,6 +284,8 @@ fun CookDetailScreen(
     }
     var selectedFood by rememberSaveable(data.cook.id) { mutableStateOf<String?>(null) }
     var showProbeMove by remember { mutableStateOf(false) }
+    var fromProbe by remember(data.cook.id) { mutableStateOf<String?>(null) }
+    var addWithProbe by remember(data.cook.id) { mutableStateOf<String?>(null) }
     var showFinishConfirm by remember { mutableStateOf(false) }
     var showCompletionChoices by rememberSaveable(data.cook.id) { mutableStateOf(false) }
     var confirmDeleteCook by remember { mutableStateOf(false) }
@@ -485,10 +487,19 @@ fun CookDetailScreen(
         }
     }
     if (addDish) {
-        DishEditorDialog(preferredWeightUnit = preferredWeightUnit, draftKey = "cook:${data.cook.id}", onDismiss = { addDish = false }) { draft ->
-            viewModel.addDish(data.cook.id, draft)
-            addDish = false
-        }
+        val recent by viewModel.cooks.collectAsStateWithLifecycle()
+        val drafts = rememberEditorDraftStore()
+        val key = "cook:${data.cook.id}"
+        fun closeFood() { addDish = false; addWithProbe = null }
+        DishEditorDialog(preferredWeightUnit = preferredWeightUnit, draftKey = key, onDismiss = { closeFood() },
+            recentFoods = recent.flatMap { it.dishes }.map { it.name }.distinct(),
+            saving = busy, saveFailure = error,
+            batchSave = { batch ->
+                viewModel.addFoods(data.cook.id, batch, addWithProbe) { ok ->
+                    if (ok) { drafts.clear(EditorDraftKeys.dish(key)); closeFood() }
+                }
+            }, onSave = { })
+
     }
     editDish?.let { dish ->
         DishDetailsDialog(dish, onDismiss = { editDish = null }, onDelete = { dishToDelete = dish; editDish = null }) { updated ->
@@ -506,7 +517,9 @@ fun CookDetailScreen(
         )
     }
     ingredientDish?.let { dish -> FoodIngredientsDialog(data, dish, viewModel) { ingredientDish = null; viewModel.clearSaveError() } }
-    if (showProbeMove) ProbeMoveDialog(data, selectedFood, viewModel) { showProbeMove = false; viewModel.clearSaveError() }
+    if (showProbeMove) ProbeMoveDialog(data, selectedFood, viewModel, fromProbe, preferredTemperatureUnit,
+        onAdd = { probe -> addWithProbe = probe; fromProbe = null; showProbeMove = false; addDish = true },
+        onClose = { fromProbe = null; showProbeMove = false; viewModel.clearSaveError() })
     LaunchedEffect(data.cook.status) { if (data.cook.status == CookStatus.COMPLETED) { if (showFinishConfirm) showCompletionChoices = true; showFinishConfirm = false } }
     // Guard-dialog note (kept outside the call on purpose): the heading
     // below stays a plain text call in its original shape — the dialog
@@ -937,7 +950,6 @@ fun CookDetailScreen(
                     // rest underneath it (see LiveCookTab's root modifier).
                     bottomInset = if (snackbar.currentSnackbarData != null) 80.dp else 0.dp,
                     dishesContent = {
-                        MealRecipeActions(data, viewModel)
                         RecipeGuideMilestones(data, guideRecords, compact = true) { selectedTab = CookTab.TIMELINE.name }
                         FoodGrillLayout(data, selectedFood, preferredTemperatureUnit,
                         onSelect = { selectedFood = it },
@@ -964,11 +976,12 @@ fun CookDetailScreen(
                         },
                         onAdd = { addDish = true }, onEdit = { editDish = it },
                         onIngredients = { ingredientDish = it },
-                        onProbe = { food -> selectedFood = food; viewModel.clearSaveError(); showProbeMove = true }, reminders = reminderRules, occurrences = reminderOccurrences,
+                        onProbe = { food -> selectedFood = food; fromProbe = null; viewModel.clearSaveError(); showProbeMove = true }, reminders = reminderRules, occurrences = reminderOccurrences,
                         selectedTools = { dish ->
                             TextButton(onClick = { resultsDishId = dish.id; viewModel.clearSaveError(); showResults = true }, modifier = Modifier.testTag("dish-verdict-${dish.id}")) { Text("Results & cook again") }
                             UnifiedReminderTools(data, viewModel, dish.id); RecipeReferenceTools(data, viewModel, dish.id)
-                        }) },
+                        })
+                        MealRecipeActions(data, viewModel) },
                     guidancePanel = {
                         CookPhaseCard(data,
                             onFoodOn = { dish -> openNote("action", "food_on"); noteDraftJson = noteDraftJson?.let { com.pittech.domain.CookNoteDraft.decode(it).copy(dishId = dish).encode() } },
@@ -979,7 +992,7 @@ fun CookDetailScreen(
                     alertsPanel = { CookAlertTools(data, viewModel, configuredOnly = null, focusedAlertId = alertFocusId) },
                     checklistPanel = { CookChecklistTools(data, viewModel) },
                     timersPanel = { MealActivityTimers(data.cook.id, data.dishes, data.cook.status != CookStatus.COMPLETED, viewModel) },
-                    monitor = { timestamp -> MonitorSummary(data, viewModel, timestamp, preferredTemperatureUnit) { showConnections = true } },
+                    monitor = { timestamp -> MonitorSummary(data, viewModel, timestamp, preferredTemperatureUnit, { fromProbe = it; viewModel.clearSaveError(); showProbeMove = true }) { showConnections = true } },
                     grillPanel = {
                         if (com.pittech.BuildConfig.TELEMETRY_BETA_ENABLED) CookTelemetryPanel(data, viewModel)
                         if (com.pittech.BuildConfig.CONTROLLER_TESTING_ENABLED || data.recording != null) CookGrillPanel(
@@ -1422,6 +1435,7 @@ private fun LiveCookTab(
             )
         }
         monitor(now)
+        dishesContent()
         Card(
             modifier = Modifier.fillMaxWidth().testTag("live-zone"),
             shape = RoundedCornerShape(18.dp),
@@ -1710,7 +1724,6 @@ private fun LiveCookTab(
             } }
         }
         onError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        dishesContent()
         // Action placards (§4, `d12`): the board's primary actions as
         // large cards — the same handlers the quick-actions bar and the
         // old end-of-scroll buttons call; nothing moved homes, the two

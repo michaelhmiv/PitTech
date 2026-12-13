@@ -624,7 +624,7 @@ struct StartCookSheet: View {
                 let dishes = store.dishRecords(id)
                 var assignments: [String: String?] = [:]
                 for channel in source.channels where channel.kind == .food {
-                    assignments.updateValue(dishes.count == 1 ? dishes.first?.id : nil, forKey: channel.id)
+                    assignments.updateValue(dishes.count == 1 && source.channels.filter({ $0.kind == .food }).count == 1 ? dishes.first?.id : nil, forKey: channel.id)
                 }
                 Task { @MainActor in
                     do { try await telemetry.attach(profile, source: source, cook: id, assignments: assignments, store: store) }
@@ -643,6 +643,8 @@ struct StartCookSheet: View {
     @State private var confirmLeave = false
     @State private var error: String?
     @State private var newDishName = ""
+    @State private var pieces = 1
+    @State private var checkedDefault = false
     @State private var newDishFoodType = "Other"
 
     init(initialSetup: CookSetupDraft, onStarted: @escaping (String) -> Void = { _ in }) {
@@ -678,7 +680,7 @@ struct StartCookSheet: View {
                 Section("Cook name") {
                     TextField("Cook name", text: $setup.title).accessibilityIdentifier("meal-title")
                 }
-                Section("Dishes") {
+                Section("Food") {
                     ForEach($setup.dishes) { $dish in
                         if dish.revisionId != nil {
                             // Sourced dishes are reviewed as they will be
@@ -699,19 +701,32 @@ struct StartCookSheet: View {
                         }
                     }
                     .onDelete { setup.dishes.remove(atOffsets: $0) }
-                    TextField("Dish name", text: $newDishName).accessibilityIdentifier("cook-dish-name")
+                    TextField("Food name", text: $newDishName).accessibilityIdentifier("cook-dish-name")
                     Picker("Food type", selection: $newDishFoodType) {
                         ForEach(cookSetupFoodTypes, id: \.self) { Text($0).tag($0) }
                     }.accessibilityIdentifier("cook-dish-food-type")
-                    Button("Add dish") {
+                    Stepper("Pieces · \(pieces)", value: $pieces, in: 1...99)
+                    Button("Add food") {
                         let name = newDishName.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !name.isEmpty else { return }
-                        setup.dishes.append(CookSetupDish(name: name, foodType: newDishFoodType))
+                        for index in 1...pieces {
+                            setup.dishes.append(CookSetupDish(name: pieces == 1 ? name : "\(name) #\(index)", foodType: newDishFoodType))
+                        }
+                        pieces = 1
                         newDishName = ""
                     }.disabled(newDishName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("cook-add-dish")
                 }
-                deviceOptions
+                deviceOptions.onAppear {
+                    guard !checkedDefault else { return }
+                    checkedDefault = true
+                    guard store.activeCooks.isEmpty, telemetry.profiles.count == 1,
+                          let profile = telemetry.profiles.first, profile.monitoring,
+                          profile.sources.count == 1, let source = profile.sources.first,
+                          profile.selected.contains(source.id) else { return }
+                    selectedProfile = profile.id
+                    selectedDevice = source.id
+                }
                 DisclosureGroup("Additional details") {
                         TextField("Smoker or grill (optional)", text: $setup.smokerName).accessibilityIdentifier("cook-smoker")
                         TextField("Starting setpoint (optional)", text: $setup.setpointText)

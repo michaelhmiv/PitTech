@@ -50,10 +50,20 @@ class CookRecordingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_PAUSE_TELEMETRY) {
-            app.telemetryRuntime.pauseBackground(); stopSelf(); return START_NOT_STICKY
+            app.telemetryRuntime.pauseBackground()
+            if (observing && app.recordingServiceRunning.value) return START_STICKY
+            stopSelf()
+            return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_TELEMETRY || (intent == null && app.telemetryRuntime.store.profiles.value.any { it.monitoring && it.background && !it.onLogOnly }))
-            return monitorTelemetry()
+        if (intent?.action == ACTION_TELEMETRY) return monitorTelemetry()
+        if (intent == null && BuildConfig.TELEMETRY_BETA_ENABLED &&
+            app.telemetryRuntime.store.profiles.value.any { it.monitoring && it.background && !it.onLogOnly }) {
+            val result = monitorTelemetry()
+            if (BuildConfig.CONTROLLER_TESTING_ENABLED && result == START_STICKY) {
+                scope.launch { CookRecordingRecovery.reconcile(this@CookRecordingService) }
+            }
+            return result
+        }
         if (!BuildConfig.CONTROLLER_TESTING_ENABLED) { stopSelf(); return START_NOT_STICKY }
         try {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification("Opening cook recording…"),
@@ -63,8 +73,8 @@ class CookRecordingService : Service() {
             return START_NOT_STICKY
         }
         if (intent?.action == ACTION_PAUSE) {
-            scope.launch { app.database.recordingDao().getActiveRecording()?.let { app.recordingRepository.pause(it.cookId) }; stopSelf() }
-            return START_NOT_STICKY
+            scope.launch { app.database.recordingDao().getActiveRecording()?.let { app.recordingRepository.pause(it.cookId) }; if (!telemetryObserving) stopSelf() }
+            return if (telemetryObserving) START_STICKY else START_NOT_STICKY
         }
         app.recordingServiceRunning.value = true
         CookRecordingRecovery.clearNotice(this)
@@ -72,13 +82,20 @@ class CookRecordingService : Service() {
             observing = true
             scope.launch {
                 app.database.recordingDao().observeActiveRecording().distinctUntilChangedBy { it?.let { value -> listOf(value.cookId, value.deviceId, value.resumedAtUtcMillis.toString(), value.samplingMode, value.samplingIntervalMillis.toString()) } }.collectLatest { recording ->
-                    if (recording == null) { app.loggingRecordingActive = false; if (!telemetryObserving) stopSelf(); return@collectLatest }
+                    if (recording == null) {
+                        app.loggingRecordingActive = false
+                        app.recordingServiceRunning.value = false
+                        if (!telemetryObserving || !app.telemetryRuntime.backgroundSessions.first()) stopSelf()
+                        return@collectLatest
+                    }
+                    app.recordingServiceRunning.value = true
                     val sampling = GrillSamplingPolicy.stored(recording.samplingMode, recording.samplingIntervalMillis)
                     app.grillMonitor.configureSampling(sampling)
                     if (sampling.mode == GrillSamplingMode.ON_LOG) {
                         app.loggingRecordingActive = true
                         app.grillMonitor.setRecording(true)
-                        stopSelf()
+                        app.recordingServiceRunning.value = false
+                        if (!telemetryObserving || !app.telemetryRuntime.backgroundSessions.first()) stopSelf()
                         return@collectLatest
                     }
                     app.loggingRecordingActive = false
@@ -195,7 +212,10 @@ class CookRecordingService : Service() {
                         }
                     }
                     app.telemetryRuntime.backgroundSessions.collect { requested ->
-                        if (!requested && app.database.recordingDao().getActiveRecording() == null) stopSelf()
+                        if (!requested) {
+                            val current = app.database.recordingDao().getActiveRecording()
+                            if (current == null || current.samplingMode == GrillSamplingMode.ON_LOG.key) stopSelf()
+                        }
                     }
                 }
             }

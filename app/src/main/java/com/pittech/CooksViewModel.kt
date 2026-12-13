@@ -1,5 +1,7 @@
 package com.pittech
 
+import androidx.room.withTransaction
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -241,6 +243,16 @@ class CooksViewModel(
         catch (_: Exception) { app.recordingRepository.markGap(cookId, "This log's grill reading was unavailable. Your entry can still be saved.") }
     }
 
+    internal fun useSource(cookId: String, profileId: String, deviceId: String) = perform {
+        val profile = telemetry.store.profiles.value.single { it.id == profileId }
+        val other = profile.cookId?.takeIf { it != cookId }?.let { app.database.cookDao().getCook(it) }
+        require(other == null || other.status == com.pittech.data.CookStatus.COMPLETED || profile.selectedDeviceIds.isEmpty()) {
+            "Already in use. Move the device in connection settings."
+        }
+        val source = profile.sources.single { it.deviceId == deviceId }
+        telemetry.attach(profile, cookId, source, emptyMap())
+    }
+
     internal fun readGrillNow(cookId: String) = perform { snapshotForCookLog(cookId, force = true) }
 
     internal fun setAppForeground(active: Boolean) {
@@ -255,6 +267,10 @@ class CooksViewModel(
         }
     }
 
+    private val grillDefaults get() = app.getSharedPreferences("cook-monitoring", android.content.Context.MODE_PRIVATE)
+    internal fun rememberedGrill(id: String?) = id != null &&
+        grillDefaults.getString("grill", null) == com.pittech.devices.CookTelemetryPolicy.deviceKey(id)
+
     fun attachGrill(cookId: String, unit: String) = perform { attachSelectedGrill(cookId, unit) }
 
     private suspend fun attachSelectedGrill(cookId: String, unit: String, probeDishes: Map<String, String?> = emptyMap()) {
@@ -263,6 +279,7 @@ class CooksViewModel(
         val device = state.selectedDevice ?: error("Choose a grill in Devices first.")
         app.recordingRepository.attach(cookId, device, unit, probeDishes, sampling = state.sampling)
         app.grillMonitor.lockDevice(device.id)
+        grillDefaults.edit().putString("grill", com.pittech.devices.CookTelemetryPolicy.deviceKey(device.id)).apply()
         try { reconcileRecording() }
         catch (_: Exception) {
             app.grillMonitor.setRecording(false)
@@ -719,6 +736,7 @@ class CooksViewModel(
         val selected = app.grillMonitor.state.value.selectedDevice
         val resolved = if (draft.recordGrill && draft.smokerName.isBlank()) draft.copy(smokerName = selected?.name.orEmpty()) else draft
         val cookId = repository.startCook(resolved, transientPlaybook = _previewPlaybook.value)
+        if (!draft.recordGrill && rememberedGrill(selected?.id)) grillDefaults.edit().remove("grill").apply()
         com.pittech.analytics.PitTechAnalytics.cookStarted()
         _previewPlaybook.value = null
         discardSetupDraft()
@@ -729,8 +747,8 @@ class CooksViewModel(
             val onlyDish = app.database.cookDao().getDishesForCook(cookId).singleOrNull()
             try {
                 val food = source.channels.filter { it.kind == com.pittech.devices.TelemetryKind.FOOD }
-                telemetry.attach(profile, cookId, source, food.associate { it.id to onlyDish?.id })
-                if (food.isNotEmpty() && onlyDish == null) _notice.value = "Choose food for each probe in Devices."
+                telemetry.attach(profile, cookId, source, food.associate { it.id to onlyDish?.takeIf { food.size == 1 }?.id })
+                if (food.isNotEmpty() && onlyDish == null) _notice.value = "Tap a probe on Live to choose its food."
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -748,6 +766,24 @@ class CooksViewModel(
         repository.updateCookDetails(cookId, title, smoker, setpoint, unit, notes, fuel, wood, outdoorTemp, outdoorUnit, weather, wind)
         _notice.value = "Cook details saved."
     }
+
+    internal fun addFoods(cookId: String, foods: List<DishDraft>, probe: String?, done: (Boolean) -> Unit) = perform({
+        require(foods.isNotEmpty())
+        // Single items use the existing import path (including photo rollback).
+        // Quantity copies are limited to entries without imported media.
+        suspend fun save() {
+            val ids = foods.map { repository.addDish(cookId, it) }
+            if (probe != null) {
+                require(app.database.recordingDao().currentAssignment(probe)?.dishId == null) { "Probe already in use. Choose another probe." }
+                app.recordingRepository.assignProbe(probe, cookId, ids.first())
+            }
+        }
+        if (foods.size == 1 && probe == null) save() else {
+            require(foods.all { it.photoUris.isEmpty() }) { "Add photos after saving these foods." }
+            app.database.withTransaction { save() }
+        }
+        _notice.value = if (foods.size == 1) "Food added." else "${foods.size} foods added."
+    }, done)
 
     fun addDish(cookId: String, draft: DishDraft) = perform {
         repository.addDish(cookId, draft)

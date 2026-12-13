@@ -282,7 +282,7 @@ struct CookDetailView: View {
                                     }
                                 }
                             }
-                            MealActionRow { Button("Edit cook") { showingEditCook = true }; Button("Add dish") { showingDish = true } }.buttonStyle(.bordered)
+                            MealActionRow { Button("Edit cook") { showingEditCook = true }; Button("Add food") { showingDish = true } }.buttonStyle(.bordered)
                             if !store.dishRecords(cookId).isEmpty {
                                 Button("Share meal") { do { sharingDraftId = try store.createSharingDraft(cookId: cookId, dishIds: Set(store.dishRecords(cookId).map(\.id))) } catch { self.error = error.localizedDescription } }.accessibilityIdentifier("meal-sharing-draft")
                             }
@@ -485,7 +485,7 @@ struct CookDetailView: View {
                               temperatures: category == "temperature" ? [NoteTemperatureDraft(unit: "°" + store.temperatureUnit, dishId: scope)] : [])
     }
     private func sensorSummary(_ cook: CookRecord, now: Date) -> String {
-        let samples = readings.filter { $0.samplingInterval > 0 }
+        let samples = readings.filter { $0.qualityStatus == "valid" && $0.value.isFinite }
         var lines: [String] = []
         for profile in telemetry.profiles where profile.cookId == cookId {
             for source in profile.sources where profile.selected.contains(source.id) {
@@ -494,7 +494,7 @@ struct CookDetailView: View {
                 lines.append(source.label)
                 for channel in source.channels where channel.kind != .setpoint {
                     let id = NativeTelemetryIdentity.probe(cookId, source, channel.id)
-                    let latest = samples.filter { $0.probeId == id }.max { $0.measuredAt < $1.measuredAt }
+                    let latest = samples.filter { $0.probeId == id && (profile.onLogOnly || $0.samplingInterval > 0) }.max { $0.measuredAt < $1.measuredAt }
                     let age = latest.map { now.timeIntervalSince($0.measuredAt) }
                     let status: String
                     if message == "Sign in again" { status = "Sign in again" }
@@ -507,7 +507,8 @@ struct CookDetailView: View {
                     } else { status = "Waiting" }
                     let elapsed = age.map { $0 < 0 ? "Check clock" : ($0 < 60 ? "\(Int($0))s ago" : "\(Int($0 / 60))m ago") }
                     let temperature = latest.map { String(format: "%.0f", displayTemp($0.value, $0.unit)) + "°" + store.temperatureUnit }
-                    lines.append([channel.name, temperature, status, elapsed].compactMap { $0 }.joined(separator: " · "))
+                    if channel.kind == .food { continue }
+                    lines.append([channel.name, temperature, status == "Live" ? "Live · Recording" : status, elapsed].compactMap { $0 }.joined(separator: " · "))
                 }
             }
         }
@@ -522,6 +523,18 @@ struct CookDetailView: View {
                         Text(sensorSummary(cook, now: context.date)).multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(8)
                     }.buttonStyle(.bordered).accessibilityIdentifier("monitor-summary")
+                }
+                if cook.status == "active" {
+                    LiveProbeActions(cookId: cookId, now: context.date, food: nil)
+                }
+                if cook.status != "completed" {
+                    Button("+ Add food") { showingDish = true }.accessibilityIdentifier("live-add-food")
+                }
+                ForEach(store.dishRecords(cookId)) { dish in
+                    MealDishCard(cookId: cookId, dish: dish, now: context.date) { category, action in
+                        open(category: category, action: action, dishId: dish.id)
+                    }
+                    if cook.status == "active" { LiveProbeActions(cookId: cookId, now: context.date, food: dish) }
                 }
                 liveZone(cook, now: context.date)
                 // 1.1: the verdict line — reminders and pace merged into
@@ -566,7 +579,7 @@ struct CookDetailView: View {
                     Text("Legacy timer · original session start retained").font(.caption)
                     Button("Use actual Food on timing") { foodOnTime = cook.startedAt; adopting = true }
                 }
-                ForEach(store.dishRecords(cookId)) { dish in MealDishCard(cookId: cookId, dish: dish, now: context.date) { category, action in open(category: category, action: action, dishId: dish.id) } }
+
                 if cook.isActive { Button("Log preheat started") { open(category: "action", action: "preheat_start") }; Text("Preheat can overlap prep. Cooking starts at actual Food on.").font(.caption).foregroundStyle(.secondary) }
                 LivePanel(id: "activity", title: "Activity & reminders", summary: remindersSummary, initiallyExpanded: false) {
                     VStack(alignment: .leading, spacing: 12) {
@@ -945,9 +958,21 @@ struct AddDishSheet: View {
     @Environment(\.dismiss) private var dismiss
     let cookId: String
     @State private var name = ""
-    var body: some View { NavigationStack { Form { TextField("Dish name", text: $name) }.scrollContentBackground(.hidden).background(PitTechStyle.canvas.ignoresSafeArea()).navigationTitle("Add dish").toolbar {
+    @State private var pieces = 1
+    private var recent: [String] {
+        var seen = Set<String>()
+        return Array(store.library.dishes.reversed().compactMap { $0.objectValue?["name"]?.stringValue }.filter { seen.insert($0).inserted }.prefix(3))
+    }
+    var body: some View { NavigationStack { Form {
+        TextField("Food name", text: $name)
+        Stepper("Pieces · \(pieces)", value: $pieces, in: 1...99)
+        if name.isEmpty && !recent.isEmpty {
+            Section("Recently cooked") { ForEach(recent, id: \.self) { item in Button(item) { name = item } } }
+        }
+        if let failure = store.saveError { Text(failure) }
+    }.scrollContentBackground(.hidden).background(PitTechStyle.canvas.ignoresSafeArea()).navigationTitle("Add food").toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-        ToolbarItem(placement: .confirmationAction) { Button("Add") { store.addDish(cookId: cookId, name: name); dismiss() }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+        ToolbarItem(placement: .confirmationAction) { Button("Add") { store.addDish(cookId: cookId, name: name, pieces: pieces); if store.saveError == nil { dismiss() } }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
     } } }
 }
 struct EditCookSheet: View {
@@ -999,5 +1024,117 @@ private struct LivePanel<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(PitTechStyle.surface, in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(PitTechStyle.ruling, lineWidth: 1))
+    }
+}
+
+private struct LiveProbeActions: View {
+    @Environment(CookStore.self) private var store
+    @Environment(NativeTelemetryRuntime.self) private var runtime
+    let cookId: String
+    let now: Date
+    let food: NoteDishRecord?
+    private struct Probe: Identifiable {
+        let id: String
+        let label: String
+        let owner: String?
+    }
+    @State private var pending: Probe?
+    @State private var destination: String?
+    @State private var failure: String?
+    @State private var refreshing = false
+
+    private var probes: [Probe] {
+        var result = [Probe]()
+        let readings = store.readings(for: cookId)
+        for profile in runtime.profiles where profile.cookId == cookId {
+            for source in profile.sources where profile.selected.contains(source.id) {
+                let key = profile.id + ":" + source.id
+                for channel in source.channels where channel.kind == .food {
+                    let id = NativeTelemetryIdentity.probe(cookId, source, channel.id)
+                    let owner = store.library.probes.first { $0.objectValue?["id"]?.stringValue == id }?.objectValue?["assignedDishId"]?.stringValue
+                    let sample = readings.filter { $0.probeId == id }.max { $0.measuredAt < $1.measuredAt }
+                    var detail = "No reading"
+                    if let sample, sample.qualityStatus == "valid", sample.value.isFinite {
+                        let f = sample.unit == "°C" ? sample.value * 1.8 + 32 : sample.value
+                        let value = store.temperatureUnit == "C" ? (f - 32) / 1.8 : f
+                        let age = now.timeIntervalSince(sample.measuredAt)
+                        let status = NativeTelemetryRuntime.freshness(age: age, interval: profile.interval)
+                        let connection = runtime.messages[key]
+                        let signal = runtime.messages[key + ":" + channel.id]
+                        var state = connection == "Connected" ? (signal == "Connected" ? status : "Unavailable") : (connection ?? "Waiting")
+                        if profile.onLogOnly || sample.samplingInterval == 0 { state = "On demand" }
+                        if !profile.monitoring { state = "Paused" }
+                        if state == "Live" { state = "Live · Recording" }
+                        detail = String(format: "%.0f", value) + "°" + store.temperatureUnit + " · " + state + " · " + sample.measuredAt.formatted(date: .omitted, time: .standard)
+                    }
+                    result.append(Probe(id: id, label: source.label + " · " + channel.name + " · " + detail, owner: owner))
+                }
+            }
+        }
+        return result
+    }
+
+    private func choose(_ probe: Probe, _ target: String?) {
+        guard probe.owner != target else { return }
+        if probe.owner != nil { destination = target; pending = probe }
+        else { commit(probe, target) }
+    }
+
+    private func commit(_ probe: Probe, _ target: String?) {
+        Task { @MainActor in
+            guard probes.contains(where: { $0.id == probe.id && $0.owner == probe.owner }),
+                  target == nil || store.dishRecords(cookId).contains(where: { $0.id == target }),
+                  store.activeCooks.contains(where: { $0.id == cookId && $0.status == "active" }) else {
+                failure = "Food or probe changed. Choose again."
+                return
+            }
+            do {
+                try await CookStoreDeviceActionPorts(store: store).assignProbe(probe.id, cookId, target)
+                failure = nil
+            } catch { failure = "Could not save the probe change. Try again." }
+        }
+    }
+
+    var body: some View {
+        let available = probes
+        let foods = store.dishRecords(cookId)
+        VStack(alignment: .leading, spacing: 8) {
+            if let food, !available.isEmpty {
+                Menu(available.contains(where: { $0.owner == food.id }) ? "Change probe" : "Assign probe") {
+                    ForEach(available) { probe in
+                        let owner = foods.first { $0.id == probe.owner }?.name ?? "Available"
+                        Button(probe.label + " · " + (probe.owner == food.id ? "Unassign" : owner)) {
+                            choose(probe, probe.owner == food.id ? nil : food.id)
+                        }
+                    }
+                }
+            } else if food == nil {
+                ForEach(available) { probe in
+                    Menu {
+                        ForEach(foods) { item in Button(item.name) { choose(probe, item.id) } }
+                        if probe.owner != nil { Button("Unassign") { choose(probe, nil) } }
+                        if foods.isEmpty { Text("Add food first") }
+                    } label: {
+                        let owner = foods.first { $0.id == probe.owner }?.name ?? "Assign"
+                        Text(probe.label + " · " + owner)
+                    }
+                }
+                if runtime.profiles.contains(where: { $0.cookId == cookId && $0.monitoring }) {
+                    Button(refreshing ? "Refreshing…" : "Refresh readings") {
+                        refreshing = true
+                        Task { await runtime.refreshReadings(cookId); refreshing = false }
+                    }.disabled(refreshing)
+                }
+            }
+            if let failure { Text(failure).foregroundStyle(.red) }
+        }
+        .alert(item: $pending) { probe in
+            let target = destination
+            let name = foods.first { $0.id == target }?.name
+            return Alert(title: Text(name.map { "Move probe to " + $0 + "?" } ?? "Unassign probe?"),
+                         message: Text("Earlier readings stay with their food."),
+                         primaryButton: .default(Text("Confirm")) { commit(probe, target) },
+                         secondaryButton: .cancel())
+        }
     }
 }
