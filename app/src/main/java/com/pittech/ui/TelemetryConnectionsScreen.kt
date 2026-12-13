@@ -145,11 +145,13 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
         }
     }
     move?.let { (profile, advance) ->
-        AlertDialog(onDismissRequest = { move = null },
-            title = { Text("Move this connection?") },
-            text = { Text("This stops recording all devices on this connection for the previous cook. Its readings will be kept.") },
-            confirmButton = { TextButton({ move = null; attachDraft(profile, advance, true) }) { Text("Move connection") } },
-            dismissButton = { TextButton({ move = null }) { Text("Cancel") } })
+        SheetSurface(onDismiss = { move = null }, title = "Move this connection?", actions = {
+            TextButton({ move = null }) { Text("Cancel") }
+            Button({ move = null; attachDraft(profile, advance, true) }) { Text("Move connection") }
+        }) {
+            val previous = meals.firstOrNull { it.cook.id == profile.cookId }?.cook?.title ?: "the previous cook"
+            Text("Moving ${profile.label} stops recording all its devices for $previous. Existing readings will be kept.")
+        }
     }
     // PL-06: the authorization activity returns ONLY the code (or an error,
     // or a plain cancel). The single token exchange happens in the runtime.
