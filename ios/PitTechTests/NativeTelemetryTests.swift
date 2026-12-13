@@ -261,3 +261,15 @@ final class NativeTelemetryTests: XCTestCase {
     }
 
 }
+
+extension NativeTelemetryTests {
+    func testFreshnessWithoutNewSamples() {
+        for interval in [15000.0, 30000, 60000, 120000, 300000] {
+            let seconds = interval / 1000
+            XCTAssertEqual(NativeTelemetryRuntime.freshness(age: seconds * 3, interval: interval), "Live")
+            XCTAssertEqual(NativeTelemetryRuntime.freshness(age: seconds * 3 + 1, interval: interval), "Delayed")
+            XCTAssertEqual(NativeTelemetryRuntime.freshness(age: seconds * 6 + 1, interval: interval), "Stale")
+            XCTAssertEqual(NativeTelemetryRuntime.freshness(age: -1, interval: interval), "Stale")
+        }
+    }
+}

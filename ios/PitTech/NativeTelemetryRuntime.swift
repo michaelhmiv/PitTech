@@ -115,8 +115,13 @@ import Observation
         if !profiles[index].selected.contains(source.id) { profiles[index].selected.append(source.id) }
         try persist()
         assignmentDrafts[profile.id] = nil // PL-05: a successful attach consumes the draft.
-        let readings = try await connector(profiles[index]).snapshot(source.id)
-        try store.ingestTelemetry(source, cookId: cook, observations: readings, samplingInterval: profiles[index].onLogOnly ? 0 : max(profiles[index].interval, connector(profiles[index]).minimumInterval))
+        let saved = profiles[index]
+        let adapter = try connector(saved)
+        let readings = try await adapter.snapshot(source.id)
+        guard profiles.contains(where: { $0 == saved }) else { return }
+        try store.ingestTelemetry(source, cookId: cook, observations: readings, samplingInterval: saved.onLogOnly ? 0 : max(saved.interval, adapter.minimumInterval))
+        messages[saved.id + ":" + source.id] = readings.contains { $0.normalized != nil } ? "Connected" : "Unavailable or stale"
+        publishBatch(saved, source: source, batch: readings)
     }
     func remove(_ profile: NativeTelemetryProfile, store: CookStore) async throws {
         let adapter = try? connector(profile)
@@ -246,5 +251,13 @@ import Observation
         }
         try store.saveTelemetryRecovery(source, cook: cook, from: until, until: until, complete: true)
         if pending != nil && until < now { try store.saveTelemetryRecovery(source, cook: cook, from: until, until: now) }
+    }
+}
+
+extension NativeTelemetryRuntime {
+    nonisolated static func freshness(age: TimeInterval, interval: Double) -> String {
+        if age < 0 || age * 1000 > interval * 6 { return "Stale" }
+        if age * 1000 > interval * 3 { return "Delayed" }
+        return "Live"
     }
 }

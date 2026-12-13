@@ -500,9 +500,7 @@ struct CookDetailView: View {
                     else if message != "Connected" { status = message ?? "Waiting" }
                     else if telemetry.messages[key + ":" + channel.id] != "Connected" { status = "Unavailable" }
                     else if let age {
-                        if age < 0 || age * 1000 > profile.interval * 6 { status = "Stale" }
-                        else if age * 1000 > profile.interval * 3 { status = "Delayed" }
-                        else { status = "Live" }
+                        status = NativeTelemetryRuntime.freshness(age: age, interval: profile.interval)
                     } else { status = "Waiting" }
                     let elapsed = age.map { $0 < 0 ? "Check clock" : ($0 < 60 ? "\(Int($0))s ago" : "\(Int($0 / 60))m ago") }
                     lines.append([channel.name, status, elapsed].compactMap { $0 }.joined(separator: " · "))

@@ -87,6 +87,7 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
     val discoverySettled by runtime.discoverySettled.collectAsStateWithLifecycle()
     val meals by viewModel.cooks.collectAsStateWithLifecycle()
     val active = meals.filter { it.cook.status == CookStatus.ACTIVE }
+    val app = context.applicationContext as PitTechApplication
     fun selection(profile: TelemetryProfile): TelemetryAssignmentDraft {
         val target = cookId ?: active.singleOrNull()?.cook?.id
         val saved = drafts[profile.id] ?: seedAssignmentDraft(profile, target)
@@ -127,12 +128,18 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
         }
         val dishes = meal.dishes
         val mapped = source.copy(channels = source.channels.map { it.copy(kind = draft.roles[it.id] ?: it.kind) })
-        val assignments = mapped.channels.filter { it.kind == TelemetryKind.FOOD }.associate { it.id to (if (draft.dishes.containsKey(it.id)) draft.dishes[it.id] else dishes.singleOrNull()?.id) }
+        val existing = profile.cookId == cook && source.deviceId in profile.selectedDeviceIds
+        val assignments = mapped.channels.filter {
+            it.kind == TelemetryKind.FOOD && (!existing || it.id in draft.dishes)
+        }.associate { it.id to (if (it.id in draft.dishes) draft.dishes[it.id] else dishes.singleOrNull()?.id) }
         scope.launch {
             busy = true
             try {
                 runtime.attach(profile, cook, mapped, assignments)
-                if (advance) { assignProfileId = profile.id; step = 3 }
+                if (advance && dishes.size != 1 && mapped.channels.any { it.kind == TelemetryKind.FOOD }) {
+                    assignProfileId = profile.id
+                    step = 3
+                }
             } catch (_: Exception) { error = "Unable to attach this device. Check that the meal is active." }
             finally { busy = false }
         }
@@ -175,8 +182,7 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
         TurnInBannerText("Temperature connections · Beta", style = PitTechTextStyles.bannerTitle, modifier = Modifier.testTag("telemetry-connections"))
         Text("Read-only connections. Your accounts and temperatures stay on this phone. Manual cooking and logging work without a connection.", style = PitTechTextStyles.body, color = tokens.inkMuted)
         Text("PitTech watches — it never changes a setting.", style = PitTechTextStyles.body, color = tokens.inkMuted)
-        // TURN-IN (`d21`/`d23`): the step rail — done steps carry a check,
-        // the current step is the marigold segment, the rest stay quiet.
+        // Tabs indicate location. Selecting one never certifies a connection.
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(1 to "Connect", 2 to "Attach", 3 to "Assign").forEach { (number, label) ->
                 val current = step == number
@@ -240,9 +246,9 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
                                 },
                             )
                         }
-                        active.forEach { meal -> FilterChip(selected = draft.cookId == meal.cook.id, onClick = { runtime.updateAssignmentDraft(draft.copy(cookId = meal.cook.id, dishes = emptyMap())) }, label = { Text(meal.cook.title) }) }
+                        active.filter { cookId == null || it.cook.id == cookId }.forEach { meal -> FilterChip(selected = draft.cookId == meal.cook.id, onClick = { runtime.updateAssignmentDraft(draft.copy(cookId = meal.cook.id, dishes = emptyMap())) }, label = { Text(meal.cook.title) }) }
                         if (active.isEmpty()) TurnInDashedCard(Modifier.fillMaxWidth()) { Text("Start a meal before attaching temperature probes.", style = PitTechTextStyles.body, color = tokens.inkMuted) }
-                        Button(onClick = { attachDraft(profile, advance = true) }, enabled = !busy && draft.sourceId != null && draft.cookId != null, modifier = Modifier.fillMaxWidth()) { Text("Attach to meal") }
+                        Button(onClick = { attachDraft(profile, advance = true) }, enabled = !busy && draft.sourceId != null && active.any { it.cook.id == draft.cookId }, modifier = Modifier.fillMaxWidth()) { Text("Attach to meal") }
                         var options by remember(profile.id) { mutableStateOf(false) }
                         TextButton({ options = !options }) {
                             Text(if (options) "Hide monitoring settings" else "Monitoring settings")
@@ -294,12 +300,16 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
                 val draft = selection(profile)
                 val source = profile.sources.firstOrNull { it.deviceId == draft.sourceId } ?: profile.sources.firstOrNull()
                 val dishes = active.firstOrNull { it.cook.id == draft.cookId }?.dishes.orEmpty()
+                val prior by remember(draft.cookId) {
+                    draft.cookId?.let { app.database.recordingDao().observeAssignments(it) }
+                        ?: kotlinx.coroutines.flow.flowOf(emptyList<com.pittech.data.ProbeAssignmentEntity>())
+                }.collectAsStateWithLifecycle(initialValue = emptyList())
                 TurnInBannerText(profile.label + " · " + (source?.label ?: ""))
                 if (profile.sources.size > 1) profile.sources.forEach { candidate ->
                     TurnInSelectableRow(
                         label = candidate.label + if (draft.sourceId == candidate.deviceId) " · selected" else "",
                         selected = draft.sourceId == candidate.deviceId,
-                        onClick = { runtime.updateAssignmentDraft(draft.copy(sourceId = candidate.deviceId, roles = candidate.channels.associate { it.id to it.kind })) },
+                        onClick = { runtime.updateAssignmentDraft(draft.copy(sourceId = candidate.deviceId, dishes = emptyMap(), roles = candidate.channels.associate { it.id to it.kind })) },
                     )
                 }
                 source?.channels?.forEach { channel ->
@@ -323,12 +333,15 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
                                 Text("🔒", style = PitTechTextStyles.monoMeta)
                                 Text("Observed target · read-only", style = PitTechTextStyles.monoMeta, color = tokens.inkMuted)
                             }
-                            if (kind == TelemetryKind.FOOD) ProbeDishSelector("Assign to food", if (draft.dishes.containsKey(channel.id)) draft.dishes[channel.id] else dishes.singleOrNull()?.id, dishes.map { it.id to it.name }, "telemetry-food-" + channel.id) { runtime.updateAssignmentDraft(draft.copy(dishes = draft.dishes + (channel.id to it))) }
+                            if (kind == TelemetryKind.FOOD) ProbeDishSelector("Assign to food", if (draft.dishes.containsKey(channel.id)) draft.dishes[channel.id]
+                        else if (draft.cookId != null && source.deviceId in profile.selectedDeviceIds && draft.cookId == profile.cookId)
+                            prior.firstOrNull { it.endedAtUtcMillis == null && it.probeId == runtime.probeKey(draft.cookId, source, channel.id) }?.dishId
+                        else dishes.singleOrNull()?.id, dishes.map { it.id to it.name }, "telemetry-food-" + channel.id) { runtime.updateAssignmentDraft(draft.copy(dishes = draft.dishes + (channel.id to it))) }
                         }
                     }
                 }
                 Text("Edits are kept as a draft if you leave — they apply when you attach.", style = PitTechTextStyles.body, color = tokens.inkMuted)
-                Button(onClick = { attachDraft(profile, advance = false) }, enabled = !busy && draft.sourceId != null && draft.cookId != null, modifier = Modifier.fillMaxWidth()) { Text("Apply assignments") }
+                Button(onClick = { attachDraft(profile, advance = false) }, enabled = !busy && draft.sourceId != null && active.any { it.cook.id == draft.cookId }, modifier = Modifier.fillMaxWidth()) { Text("Apply assignments") }
             }
         }
         Button(onClick = { pending = null; dialogError = null; add = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("telemetry-add")) { Text("Add temperature connection") }

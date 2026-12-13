@@ -1,5 +1,8 @@
 package com.pittech.ui
 
+import com.pittech.devices.signalState
+import com.pittech.devices.monitorHeadline
+
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

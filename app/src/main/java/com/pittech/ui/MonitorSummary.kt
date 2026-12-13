@@ -10,35 +10,6 @@ import com.pittech.CooksViewModel
 import com.pittech.data.*
 import com.pittech.devices.*
 
-internal fun signalState(age: Long?, interval: Long, transport: String?, enabled: Boolean): String = when {
-    transport == "Sign in again" -> "Sign in again"
-    !enabled -> "Paused"
-    interval == 0L -> "On demand"
-    transport == "Reconnecting…" || transport == "Disconnected" -> "Disconnected"
-    transport == "Unavailable or stale" -> "Unavailable"
-    transport == "Connecting…" -> "Connecting"
-    transport?.startsWith("Connected") != true || age == null -> "Waiting"
-    age < 0 || age > interval * 6 -> "Stale"
-    age > interval * 3 -> "Delayed"
-    else -> "Live"
-}
-
-internal fun readingAge(age: Long): String = when {
-    age < 0 -> "Check clock"
-    age < 60_000 -> "${age / 1000}s ago"
-    age < 3600_000 -> "${age / 60_000}m ago"
-    else -> "${age / 3600_000}h ago"
-}
-
-internal fun monitorHeadline(states: List<String>): String {
-    val live = states.count { it == "Live" }
-    return when {
-        states.isEmpty() -> "Manual · Connect device"
-        states.distinct().size == 1 -> states.first()
-        else -> "$live of ${states.size} updating · " + states.filter { it != "Live" }.distinct().joinToString(" / ")
-    }
-}
-
 @Composable
 internal fun MonitorSummary(data: CookDetailData, model: CooksViewModel, now: Long, open: () -> Unit) {
     if (data.cook.status == CookStatus.COMPLETED) return
@@ -55,7 +26,7 @@ internal fun MonitorSummary(data: CookDetailData, model: CooksViewModel, now: Lo
     val names = mutableListOf<String>()
     val signals = mutableListOf<Pair<String, String>>()
     fun add(key: String, label: String, interval: Long, state: String?, enabled: Boolean) {
-        val row = latest[key]
+        val row = if (interval == 0L) null else latest[key]
         val age = row?.let { now - it.measuredAtUtcMillis }
         val status = signalState(age, interval, if (row != null && row.qualityStatus != "valid" && state == "Connected") "Unavailable or stale" else state, active && enabled)
         signals.add((label + (age?.let { " · " + readingAge(it) } ?: "")) to status)
@@ -76,9 +47,11 @@ internal fun MonitorSummary(data: CookDetailData, model: CooksViewModel, now: Lo
         val matches = grill.selectedDeviceId?.let(CookTelemetryPolicy::deviceKey) == rec.controllerKey
         names.add(if (matches) grill.selectedDevice?.name ?: "Grill" else "Grill")
         val state = when {
+            grill.phase == PolarisPhase.RESTORING || grill.phase == PolarisPhase.DISCOVERING -> "Connecting…"
             !grill.authenticated -> "Sign in again"
             !matches || grill.readingRequestFailed || grill.onlineStatus?.let { it != 0 } == true -> "Disconnected"
-            !running || rec.lastReceivedAtUtcMillis == null -> "Waiting"
+            !running || rec.lastReceivedAtUtcMillis == null || rec.lastReceivedAtUtcMillis < rec.resumedAtUtcMillis -> "Waiting"
+            rec.gapStartedAtUtcMillis != null -> "Unavailable or stale"
             else -> "Connected"
         }
         data.probes.filter { it.deviceId == rec.deviceId && it.name != "Setpoint" &&
@@ -94,6 +67,11 @@ internal fun MonitorSummary(data: CookDetailData, model: CooksViewModel, now: Lo
             signals.forEach { (name, status) ->
                 Text(name + " · " + status, style = MaterialTheme.typography.bodySmall)
             }
+        }
+    }
+    if (active && signals.any { it.second in setOf("On demand", "Stale", "Delayed", "Disconnected", "Unavailable") }) {
+        TextButton({ model.readGrillNow(data.cook.id) }, Modifier.testTag("monitor-retry")) {
+            Text("Read now")
         }
     }
 }
