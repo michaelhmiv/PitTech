@@ -1355,11 +1355,11 @@ private fun DishDraftCard(dish: DishDraft, onRemove: () -> Unit) {
 @Composable
 internal fun DishEditorDialog(
     initial: DishDraft? = null,
+    preferredWeightUnit: String = "lb",
     recentFoods: List<String> = emptyList(),
     batchSave: ((List<DishDraft>) -> Unit)? = null,
     saving: Boolean = false,
     saveFailure: String? = null,
-    preferredWeightUnit: String = "lb",
     // PL-24 (#172): the draft scope identifies WHICH dish edit this is
     // (start cook, a cook, a recipe, a playbook, a serve plan) so an
     // interrupted edit restores in its own context only.

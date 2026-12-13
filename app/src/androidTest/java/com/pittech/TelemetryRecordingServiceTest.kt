@@ -67,6 +67,7 @@ class TelemetryRecordingServiceTest {
             instrumentation.runOnMainSync { CookRecordingService.startTelemetry(app) }
             waitUntil { current.serviceHosted.value && app.database.cookDao().getAllSensorReadings().size >= 2 }
             waitUntil { app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.notification.flags and android.app.Notification.FLAG_ONGOING_EVENT != 0 } }
+            CookRecordingRecovery.reconcile(app)
             scenario.moveToState(Lifecycle.State.CREATED)
             // ActivityScenario can reach CREATED before repeatOnLifecycle finishes cancelling.
             // Only count readings collected after the service takes sole ownership.

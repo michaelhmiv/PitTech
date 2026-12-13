@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 
 /** Reconciles persisted user intent; package replacement never attaches a different grill. */
 internal object CookRecordingRecovery {
@@ -28,12 +29,18 @@ internal object CookRecordingRecovery {
         if (!BuildConfig.CONTROLLER_TESTING_ENABLED) return@withContext
         mutex.withLock {
             val app = context.applicationContext as PitTechApplication
+            // This service also hosts read-only temperature providers. Reconcile
+            // against the durable cook/profile pair, not the initial StateFlow seed.
+            suspend fun releaseController() {
+                if (BuildConfig.TELEMETRY_BETA_ENABLED && app.telemetryRuntime.backgroundSessions.first()) return
+                context.stopService(Intent(context, CookRecordingService::class.java))
+            }
             val recording = app.database.recordingDao().getActiveRecording()
             val active = recording?.let { app.database.cookDao().getCook(it.cookId)?.status == CookStatus.ACTIVE } == true
             if (!active || recording == null) {
                 app.loggingRecordingActive = false
                 app.grillMonitor.setRecording(false)
-                context.stopService(Intent(context, CookRecordingService::class.java))
+                releaseController()
                 return@withLock
             }
             val policy = GrillSamplingPolicy.stored(recording.samplingMode, recording.samplingIntervalMillis)
@@ -43,7 +50,7 @@ internal object CookRecordingRecovery {
                 ?.let { app.grillMonitor.lockDevice(it.id) }
             app.grillMonitor.setRecording(true)
             if (policy.mode == GrillSamplingMode.ON_LOG) {
-                context.stopService(Intent(context, CookRecordingService::class.java))
+                releaseController()
             } else if (!app.recordingServiceRunning.value) {
                 CookRecordingService.start(context)
             }

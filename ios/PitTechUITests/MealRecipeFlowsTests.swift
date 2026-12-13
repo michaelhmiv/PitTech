@@ -976,7 +976,7 @@ final class MealRecipeFlowsTests: XCTestCase {
         let app = XCUIApplication(); app.launchArguments = ["--ui-test-reset", "--ui-test-empty"]; app.launch()
         let start = app.buttons["Start meal"]; XCTAssertTrue(start.waitForExistence(timeout: 15)); start.tap()
         XCTAssertTrue(app.textFields["meal-title"].waitForExistence(timeout: 15))
-        let expected = ["Current stage", "Cook name", "Dishes", "Temperatures"]
+        let expected = ["Current stage", "Cook name", "Food", "Temperatures"]
         let fieldIds = ["cook-smoker", "cook-setpoint", "cook-notes", "cook-fuel", "cook-wood-blend", "cook-outdoor-temperature", "cook-weather", "cook-wind"]
         var seen: [String] = []
         var fieldsSeen: [String] = []

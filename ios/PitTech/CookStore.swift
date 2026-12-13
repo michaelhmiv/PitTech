@@ -115,7 +115,8 @@ final class CookStore {
         if saveError != nil { library = prior } else { PitTechAnalytics.cookStarted() }
     }
 
-    func addDish(cookId: String, name: String) {
+    func addDish(cookId: String, name: String, pieces: Int = 1) {
+        guard (1...99).contains(pieces) else { return }
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, library.cooks.contains(where: { $0.id == cookId }) else { return }
         let now = Int64(Date.now.timeIntervalSince1970 * 1_000)
@@ -128,14 +129,16 @@ final class CookStore {
                 metadata.dishIds = scopes; o["noteMetadataJson"] = .string(metadata.json); return .object(o)
             }
         }
-        library.dishes.append(.object([
-            "id": .string(UUID().uuidString.lowercased()),
-            "cookId": .string(cookId),
-            "name": .string(value),
-            "foodType": .string("other"),
-            "createdAtUtcMillis": .number(Double(now)),
-            "updatedAtUtcMillis": .number(Double(now))
-        ]))
+        for index in 1...pieces {
+            library.dishes.append(.object([
+                "id": .string(UUID().uuidString.lowercased()),
+                "cookId": .string(cookId),
+                "name": .string(pieces == 1 ? value : "\(value) #\(index)"),
+                "foodType": .string("other"),
+                "createdAtUtcMillis": .number(Double(now)),
+                "updatedAtUtcMillis": .number(Double(now))
+            ]))
+        }
         save()
         if saveError != nil { library = prior }
     }
