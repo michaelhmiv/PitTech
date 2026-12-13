@@ -515,7 +515,7 @@ struct CookDetailView: View {
     }
 
     private func liveContent(_ cook: CookRecord) -> some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
+        TimelineView(.animation(minimumInterval: 1, paused: chartContext != nil)) { context in
             VStack(alignment: .leading, spacing: 12) {
                 if cook.status != "completed" {
                     Button { showingDevices = true } label: {
@@ -543,6 +543,7 @@ struct CookDetailView: View {
                         .foregroundStyle(PitTechStyle.inkMuted)
                         .accessibilityIdentifier("live-alert-strip")
                 }
+                CookGuidanceCard(cookId: cookId, now: context.date)
                 // 1.3: the chart is the hero and a door — the same chart
                 // engine, inert here; the whole card opens the full chart.
                 if !readings.isEmpty {
@@ -569,9 +570,6 @@ struct CookDetailView: View {
                 if cook.isActive { Button("Log preheat started") { open(category: "action", action: "preheat_start") }; Text("Preheat can overlap prep. Cooking starts at actual Food on.").font(.caption).foregroundStyle(.secondary) }
                 LivePanel(id: "activity", title: "Activity & reminders", summary: remindersSummary, initiallyExpanded: false) {
                     VStack(alignment: .leading, spacing: 12) {
-                        // #183: the guidance plan's next-action card —
-                        // renders only when the cook has a plan.
-                        CookGuidanceCard(cookId: cookId, now: context.date)
                         if let goal = store.serveGoal(cookId: cookId) {
                             ActiveServeGoalView(cookId: cookId, plan: goal)
                         }

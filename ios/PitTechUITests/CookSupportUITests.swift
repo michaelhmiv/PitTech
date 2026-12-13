@@ -29,9 +29,6 @@ final class CookSupportUITests: XCTestCase {
 
     func testGuidanceCardCompletesTheDueStep() {
         let app = launch()
-        let panel = app.buttons["live-panel-activity"]
-        scrollTo(app, panel)
-        panel.tap()
         let done = app.buttons["guidance-done"]
         scrollTo(app, done)
         XCTAssertTrue(app.staticTexts["Wrap when bark sets"].exists)
