@@ -819,7 +819,7 @@ fun CookDetailScreen(
                 Text("Devices & connections", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 TextButton(onClick = { showConnections = false }) { Text("Done") }
             }
-            TelemetryConnectionsScreen(viewModel, Modifier.weight(1f))
+            TelemetryConnectionsScreen(viewModel, Modifier.weight(1f), data.cook.id)
         }
     }
     Scaffold(

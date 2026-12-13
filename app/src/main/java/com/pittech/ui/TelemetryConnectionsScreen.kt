@@ -77,7 +77,7 @@ private fun TurnInSelectableRow(label: String, selected: Boolean, onClick: () ->
  * never throws them away; a successful attach consumes the draft.
  */
 @Composable
-internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Modifier = Modifier) {
+internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Modifier = Modifier, cookId: String? = null) {
     val context = LocalContext.current
     val runtime = viewModel.telemetry
     val profiles by runtime.store.profiles.collectAsStateWithLifecycle()
@@ -87,6 +87,13 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
     val discoverySettled by runtime.discoverySettled.collectAsStateWithLifecycle()
     val meals by viewModel.cooks.collectAsStateWithLifecycle()
     val active = meals.filter { it.cook.status == CookStatus.ACTIVE }
+    fun selection(profile: TelemetryProfile): TelemetryAssignmentDraft {
+        val target = cookId ?: active.singleOrNull()?.cook?.id
+        val saved = drafts[profile.id] ?: seedAssignmentDraft(profile, target)
+        return if (target != null && saved.cookId != target &&
+            (cookId != null || active.none { it.cook.id == saved.cookId }))
+            saved.copy(cookId = target, dishes = emptyMap()) else saved
+    }
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf(initialDevicesStep(profiles.isNotEmpty())) }
     var assignProfileId by remember { mutableStateOf<String?>(null) }
@@ -108,11 +115,17 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
             enableBackground = profile; permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else runtime.update(profile.copy(background = true, monitoring = true))
     }
-    fun attachDraft(profile: TelemetryProfile, advance: Boolean) {
-        val draft = drafts[profile.id] ?: seedAssignmentDraft(profile, active.firstOrNull()?.cook?.id)
+    var move by remember { mutableStateOf<Pair<TelemetryProfile, Boolean>?>(null) }
+    fun attachDraft(profile: TelemetryProfile, advance: Boolean, confirmed: Boolean = false) {
+        val draft = selection(profile)
         val source = profile.sources.firstOrNull { it.deviceId == draft.sourceId } ?: return
         val cook = draft.cookId ?: return
-        val dishes = active.firstOrNull { it.cook.id == cook }?.dishes.orEmpty()
+        val meal = active.firstOrNull { it.cook.id == cook } ?: return
+        if (!confirmed && profile.cookId != null && profile.cookId != cook && profile.selectedDeviceIds.isNotEmpty()) {
+            move = profile to advance
+            return
+        }
+        val dishes = meal.dishes
         val mapped = source.copy(channels = source.channels.map { it.copy(kind = draft.roles[it.id] ?: it.kind) })
         val assignments = mapped.channels.filter { it.kind == TelemetryKind.FOOD }.associate { it.id to (if (draft.dishes.containsKey(it.id)) draft.dishes[it.id] else dishes.singleOrNull()?.id) }
         scope.launch {
@@ -123,6 +136,13 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
             } catch (_: Exception) { error = "Unable to attach this device. Check that the meal is active." }
             finally { busy = false }
         }
+    }
+    move?.let { (profile, advance) ->
+        AlertDialog(onDismissRequest = { move = null },
+            title = { Text("Move this connection?") },
+            text = { Text("This stops recording all devices on this connection for the previous cook. Its readings will be kept.") },
+            confirmButton = { TextButton({ move = null; attachDraft(profile, advance, true) }) { Text("Move connection") } },
+            dismissButton = { TextButton({ move = null }) { Text("Cancel") } })
     }
     // PL-06: the authorization activity returns ONLY the code (or an error,
     // or a plain cancel). The single token exchange happens in the runtime.
@@ -149,6 +169,7 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
     }
     val tokens = pitTechTokens()
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ControllerEntry()
         // TURN-IN (`d08`): the board head — banner title, the app's own
         // read-only intro, and the §1.1.3 contract line the frames carry.
         TurnInBannerText("Temperature connections · Beta", style = PitTechTextStyles.bannerTitle, modifier = Modifier.testTag("telemetry-connections"))
@@ -194,9 +215,9 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
             if (profiles.isEmpty()) TurnInCard(Modifier.fillMaxWidth()) { Text(EmptyStateCopy.CONNECTIONS_EMPTY, style = PitTechTextStyles.body) }
         }
         if (step == 2) {
-            if (profiles.isEmpty()) Text("Connect a connection first (step 1), then attach it here.")
+            if (profiles.isEmpty()) Text("Choose Connect to add your first device.")
             profiles.forEach { profile ->
-                val draft = drafts[profile.id] ?: seedAssignmentDraft(profile, active.firstOrNull()?.cook?.id)
+                val draft = selection(profile)
                 // TURN-IN (`d21` + `d11`): the profile is a laminated card;
                 // sources pick from selectable rows, meals stay chips, and
                 // the watching switches group in a raised sub-card.
@@ -215,14 +236,18 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
                                 label = source.label + (if (source.deviceId in profile.selectedDeviceIds) " · attached" else if (draft.sourceId == source.deviceId) " · selected" else ""),
                                 selected = draft.sourceId == source.deviceId,
                                 onClick = {
-                                    runtime.updateAssignmentDraft(draft.copy(sourceId = source.deviceId, roles = source.channels.associate { it.id to it.kind }))
+                                    runtime.updateAssignmentDraft(draft.copy(sourceId = source.deviceId, dishes = emptyMap(), roles = source.channels.associate { it.id to it.kind }))
                                 },
                             )
                         }
                         active.forEach { meal -> FilterChip(selected = draft.cookId == meal.cook.id, onClick = { runtime.updateAssignmentDraft(draft.copy(cookId = meal.cook.id, dishes = emptyMap())) }, label = { Text(meal.cook.title) }) }
                         if (active.isEmpty()) TurnInDashedCard(Modifier.fillMaxWidth()) { Text("Start a meal before attaching temperature probes.", style = PitTechTextStyles.body, color = tokens.inkMuted) }
                         Button(onClick = { attachDraft(profile, advance = true) }, enabled = !busy && draft.sourceId != null && draft.cookId != null, modifier = Modifier.fillMaxWidth()) { Text("Attach to meal") }
-                        Surface(shape = RoundedCornerShape(14.dp), color = tokens.surfaceRaised, contentColor = tokens.ink, border = BorderStroke(1.dp, tokens.ruling), modifier = Modifier.fillMaxWidth()) {
+                        var options by remember(profile.id) { mutableStateOf(false) }
+                        TextButton({ options = !options }) {
+                            Text(if (options) "Hide monitoring settings" else "Monitoring settings")
+                        }
+                        if (options) Surface(shape = RoundedCornerShape(14.dp), color = tokens.surfaceRaised, contentColor = tokens.ink, border = BorderStroke(1.dp, tokens.ruling), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text("Monitor temperatures", style = PitTechTextStyles.body, modifier = Modifier.weight(1f))
@@ -261,12 +286,12 @@ internal fun TelemetryConnectionsScreen(viewModel: CooksViewModel, modifier: Mod
         }
         if (step == 3) {
             val assignable = profiles.filter { it.sources.isNotEmpty() }
-            if (assignable.isEmpty()) Text("Nothing to assign yet. Connect a connection (step 1) and attach it to a cook (step 2) first.")
+            if (assignable.isEmpty()) Text("Nothing to assign yet. Connect a device and attach it to a cook first.")
             if (assignable.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 assignable.forEach { profile -> FilterChip(selected = (assignProfileId ?: assignable.first().id) == profile.id, onClick = { assignProfileId = profile.id }, label = { Text(profile.label) }) }
             }
             assignable.firstOrNull { it.id == (assignProfileId ?: assignable.firstOrNull()?.id) }?.let { profile ->
-                val draft = drafts[profile.id] ?: seedAssignmentDraft(profile, active.firstOrNull()?.cook?.id)
+                val draft = selection(profile)
                 val source = profile.sources.firstOrNull { it.deviceId == draft.sourceId } ?: profile.sources.firstOrNull()
                 val dishes = active.firstOrNull { it.cook.id == draft.cookId }?.dishes.orEmpty()
                 TurnInBannerText(profile.label + " · " + (source?.label ?: ""))
