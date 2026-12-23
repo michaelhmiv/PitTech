@@ -1,6 +1,8 @@
 package com.pittech
 
 import android.app.Activity
+import android.os.Build
+import android.view.inspector.WindowInspector
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.espresso.Espresso.onView
@@ -31,19 +33,28 @@ internal fun closeFocusedSoftKeyboard() {
  * the app never sees it. That is exactly how
  * CookNoteScreenTest.photoFirstCancel… lost its sheet-dismiss back press
  * (issue #316: the composer stayed open past the 15 s wait on both API 36
- * lanes, including on a freshly restarted emulator). Poll the real
- * condition — the activity window's IME inset no longer visible — so a
- * following back press deterministically reaches the app. Throws if the
- * keyboard is still visible when the budget runs out, so the failure
- * names the actual precondition instead of surfacing downstream.
+ * lanes, including on a freshly restarted emulator).
+ *
+ * ModalBottomSheet / Dialog editors own a separate window above the Activity,
+ * so checking only `activity.window.decorView` misses an IME attached to the
+ * sheet's dialog window and returns immediately while the keyboard is still
+ * open. Poll every active window via [WindowInspector.getGlobalWindowViews]
+ * (API 29+) so a following back press deterministically reaches the sheet.
  */
 internal fun waitForSoftKeyboardHidden(activity: Activity, timeoutMillis: Long = 15_000) {
     val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
     while (true) {
         var hidden = false
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
-            hidden = insets == null || !insets.isVisible(WindowInsetsCompat.Type.ime())
+            val roots = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WindowInspector.getGlobalWindowViews().ifEmpty { listOf(activity.window.decorView) }
+            } else {
+                listOf(activity.window.decorView)
+            }
+            hidden = roots.none { root ->
+                val insets = ViewCompat.getRootWindowInsets(root)
+                insets != null && insets.isVisible(WindowInsetsCompat.Type.ime())
+            }
         }
         if (hidden) return
         if (System.nanoTime() >= deadline) {
