@@ -120,7 +120,7 @@ internal class HomeAssistantConnector(
             TelemetrySource(
                 connectorId, id, obj.optJSONObject("attributes")?.optString("friendly_name")
                     ?.takeIf { it.isNotBlank() } ?: id,
-                "Home Assistant", channels = listOf(TelemetryChannel("temperature", "Temperature", TelemetryKind.FOOD)), identityScope = endpoint.base,
+                "Home Assistant", channels = listOf(TelemetryChannel("temperature", "Temperature", HomeAssistantPayload.defaultKind(id))), identityScope = endpoint.base,
             )
         }
     }
@@ -205,6 +205,18 @@ internal class HomeAssistantConnector(
 
 /** HA state-change history is not a fixed-interval sample stream. */
 internal object HomeAssistantPayload {
+    fun defaultKind(entityId: String): TelemetryKind {
+        val normalized = entityId.lowercase()
+        if (normalized.contains("_probe_") || normalized.endsWith("_probe")) return TelemetryKind.FOOD
+        if (normalized.contains("_chamber") ||
+            normalized.contains("_pit_temp") ||
+            normalized.contains("_grill_temp") ||
+            normalized.contains("_smoker_temp")
+        ) return TelemetryKind.CHAMBER
+        if (normalized.contains("_ambient")) return TelemetryKind.AMBIENT
+        return TelemetryKind.FOOD
+    }
+
     fun isSensorId(id: String): Boolean =
         id.matches(Regex("sensor\\.[a-z0-9_]+")) && id.length <= 255
 

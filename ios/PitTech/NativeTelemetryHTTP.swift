@@ -130,6 +130,16 @@ enum NativeTelemetryEndpoint {
         let devices = try await data()
         return Self.sources(provider: profile.provider, devices: devices, scope: profile.endpoint)
     }
+    static func homeAssistantDefaultKind(_ entityId: String) -> NativeTelemetryKind {
+        let normalized = entityId.lowercased()
+        if normalized.contains("_probe_") || normalized.hasSuffix("_probe") { return .food }
+        if normalized.contains("_chamber") ||
+            normalized.contains("_pit_temp") ||
+            normalized.contains("_grill_temp") ||
+            normalized.contains("_smoker_temp") { return .chamber }
+        if normalized.contains("_ambient") { return .ambient }
+        return .food
+    }
     static func sources(provider: NativeTelemetryProvider, devices: [[String: Any]], scope: String = "") -> [NativeTelemetrySource] {
         devices.compactMap { item in
             switch provider {
@@ -143,7 +153,7 @@ enum NativeTelemetryEndpoint {
                 return .init(provider: provider, id: id, label: item["title"] as? String ?? "FireBoard", channels: channels)
             case .home_assistant:
                 guard let id = item["entity_id"] as? String, id.range(of: "^sensor\\.[a-z0-9_]+$", options: .regularExpression) != nil, let attrs = item["attributes"] as? [String: Any], ["°F", "°C", "F", "C"].contains(attrs["unit_of_measurement"] as? String ?? ""), attrs["device_class"] == nil || attrs["device_class"] as? String == "temperature" else { return nil }
-                return .init(provider: provider, id: id, label: attrs["friendly_name"] as? String ?? id, scope: scope, channels: [.init(id: "temperature", name: "Temperature", kind: .food)])
+                return .init(provider: provider, id: id, label: attrs["friendly_name"] as? String ?? id, scope: scope, channels: [.init(id: "temperature", name: "Temperature", kind: homeAssistantDefaultKind(id))])
             default: return nil
             }
         }
