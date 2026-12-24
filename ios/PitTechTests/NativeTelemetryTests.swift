@@ -272,4 +272,23 @@ extension NativeTelemetryTests {
             XCTAssertEqual(NativeTelemetryRuntime.freshness(age: -1, interval: interval), "Stale")
         }
     }
+
+    @MainActor func testHomeAssistantDiscoveryInfersChamberAndAmbientRoles() {
+        func entity(_ id: String, _ name: String) -> [String: Any] {
+            ["entity_id": id, "state": "225.0", "attributes": ["friendly_name": name, "device_class": "temperature", "unit_of_measurement": "°F"]]
+        }
+        let sources = NativeTelemetryCloudConnector.sources(provider: .home_assistant, devices: [
+            entity("sensor.pitboss_chamber_temperature", "Pit Boss Chamber"),
+            entity("sensor.pitboss_probe_1_temperature", "Pit Boss Probe 1"),
+            entity("sensor.smoker_ambient_temperature", "Smoker Ambient"),
+            entity("sensor.patio_temperature", "Patio"),
+            entity("sensor.pitboss_probe_chamber_test", "Probe Named Chamber"),
+        ], scope: "https://ha.example.com")
+        let byId = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0.channels.first?.kind) })
+        XCTAssertEqual(byId["sensor.pitboss_chamber_temperature"], .chamber)
+        XCTAssertEqual(byId["sensor.pitboss_probe_1_temperature"], .food)
+        XCTAssertEqual(byId["sensor.smoker_ambient_temperature"], .ambient)
+        XCTAssertEqual(byId["sensor.patio_temperature"], .food)
+        XCTAssertEqual(byId["sensor.pitboss_probe_chamber_test"], .food)
+    }
 }

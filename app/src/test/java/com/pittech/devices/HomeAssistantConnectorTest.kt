@@ -78,4 +78,29 @@ class HomeAssistantConnectorTest {
         try { client.history("sensor.patio_probe", 1, 4 * 86_400_000L); fail("Unbounded history") }
         catch (_: IllegalArgumentException) {}
     }
+
+    @Test fun discoverInfersChamberAndAmbientRolesFromEntityIds() = runBlocking {
+        val date = "2026-10-12T13:10:00Z"
+        fun entity(id: String, name: String) = JSONObject()
+            .put("entity_id", id).put("state", "225.0")
+            .put("last_updated", date).put("last_changed", date)
+            .put("attributes", JSONObject().put("friendly_name", name)
+                .put("device_class", "temperature").put("unit_of_measurement", "°F"))
+        val entities = org.json.JSONArray()
+            .put(entity("sensor.pitboss_chamber_temperature", "Pit Boss Chamber"))
+            .put(entity("sensor.pitboss_probe_1_temperature", "Pit Boss Probe 1"))
+            .put(entity("sensor.smoker_ambient_temperature", "Smoker Ambient"))
+            .put(entity("sensor.patio_temperature", "Patio"))
+            .put(entity("sensor.pitboss_probe_chamber_test", "Probe Named Chamber"))
+        val rest = object : HomeAssistantRest {
+            override suspend fun get(url: String, token: String): String = entities.toString()
+        }
+        val byId = HomeAssistantConnector("https://ha.example.com", "test-token", rest)
+            .discover().associate { it.deviceId to it.channels.single().kind }
+        assertEquals(TelemetryKind.CHAMBER, byId["sensor.pitboss_chamber_temperature"])
+        assertEquals(TelemetryKind.FOOD, byId["sensor.pitboss_probe_1_temperature"])
+        assertEquals(TelemetryKind.AMBIENT, byId["sensor.smoker_ambient_temperature"])
+        assertEquals(TelemetryKind.FOOD, byId["sensor.patio_temperature"])
+        assertEquals(TelemetryKind.FOOD, byId["sensor.pitboss_probe_chamber_test"])
+    }
 }
