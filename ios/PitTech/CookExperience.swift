@@ -64,11 +64,34 @@ struct NativeDishPhase: Identifiable {
 }
 enum CookPhaseEngine {
     static let actions = ["food_on", "wrap", "remove", "rest_start", "hold_start", "dish_done"]
+    static let allMilestones = ["food_on", "spritz", "wrap", "remove", "rest_start", "hold_start", "dish_done"]
     static func target(_ action: String) -> String {
         ["food_on": "cooking", "wrap": "wrapped", "remove": "removed", "rest_start": "resting", "hold_start": "holding", "dish_done": "done"][action] ?? "prep"
     }
     static func label(_ phase: String) -> String {
         ["prep": "Preparing", "cooking": "Cooking", "wrapped": "Wrapped", "removed": "Removed", "resting": "Resting", "holding": "Holding", "done": "Ready to serve"][phase] ?? phase
+    }
+    static func isAllowed(phase: String, action: String) -> Bool {
+        if phase == "unknown" || action == "spritz" { return true }
+        switch action {
+        case "food_on": return ["prep", "removed", "resting", "holding"].contains(phase)
+        case "wrap", "remove": return ["cooking", "wrapped"].contains(phase)
+        case "rest_start": return ["cooking", "wrapped", "removed"].contains(phase)
+        case "hold_start": return ["removed", "resting"].contains(phase)
+        case "dish_done": return ["removed", "resting", "holding"].contains(phase)
+        default: return true
+        }
+    }
+    static func prerequisiteAction(phase: String, action: String) -> String? {
+        if isAllowed(phase: phase, action: action) { return nil }
+        switch action {
+        case "wrap", "remove", "rest_start": return phase == "prep" ? "food_on" : nil
+        case "hold_start", "dish_done":
+            if phase == "prep" { return "food_on" }
+            if phase == "cooking" || phase == "wrapped" { return "remove" }
+            return nil
+        default: return nil
+        }
     }
     static func dish(id: String, name: String, actions: [CookAction], start: Double, end: Double) -> NativeDishPhase {
         let events = actions.filter { Self.actions.contains($0.action) && ($0.dishIds.isEmpty || $0.dishIds.contains(id)) && $0.at <= end }.sorted { $0.at == $1.at ? $0.id < $1.id : $0.at < $1.at }
@@ -87,15 +110,7 @@ enum CookPhaseEngine {
         for id in dishIds.isEmpty ? ["whole"] : dishIds {
             var phase = "prep"
             for event in actions.filter({ Self.actions.contains($0.action) && ($0.dishIds.isEmpty || $0.dishIds.contains(id)) }).sorted(by: { $0.at == $1.at ? $0.id < $1.id : $0.at < $1.at }) {
-                let allowed: [String]
-                switch event.action {
-                case "food_on": allowed = ["prep", "removed", "resting", "holding"]
-                case "wrap", "remove": allowed = ["cooking", "wrapped"]
-                case "rest_start": allowed = ["cooking", "wrapped", "removed"]
-                case "hold_start": allowed = ["removed", "resting"]
-                default: allowed = ["removed", "resting", "holding"]
-                }
-                guard allowed.contains(phase) else { throw CookNoteError.order }
+                guard isAllowed(phase: phase, action: event.action) else { throw CookNoteError.order }
                 phase = target(event.action)
             }
         }

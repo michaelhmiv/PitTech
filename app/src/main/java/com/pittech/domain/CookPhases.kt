@@ -11,7 +11,32 @@ data class DishPhase(val dishId: String?, val phase: String, val intervals: List
 /** Physical time is anchored only by actual dish actions, never by recorder or guidance pauses. */
 object CookPhases {
     val phaseActions = setOf("food_on", "wrap", "remove", "rest_start", "hold_start", "dish_done")
+    val allMilestones = listOf("food_on", "spritz", "wrap", "remove", "rest_start", "hold_start", "dish_done")
     private fun next(action: String) = when (action) { "food_on" -> "cooking"; "wrap" -> "wrapped"; "remove" -> "removed"; "rest_start" -> "resting"; "hold_start" -> "holding"; else -> "done" }
+    fun isAllowed(phase: String, action: String): Boolean {
+        if (phase == "unknown" || action == "spritz") return true
+        return when (action) {
+            "food_on" -> phase in setOf("prep", "removed", "resting", "holding")
+            "wrap", "remove" -> phase in setOf("cooking", "wrapped")
+            "rest_start" -> phase in setOf("cooking", "wrapped", "removed")
+            "hold_start" -> phase in setOf("removed", "resting")
+            "dish_done" -> phase in setOf("removed", "resting", "holding")
+            else -> true
+        }
+    }
+    /** Returns the immediate prerequisite milestone needed before [action] can record from [phase], or null when none applies. */
+    fun prerequisiteAction(phase: String, action: String): String? {
+        if (isAllowed(phase, action)) return null
+        return when (action) {
+            "wrap", "remove", "rest_start" -> if (phase == "prep") "food_on" else null
+            "hold_start", "dish_done" -> when (phase) {
+                "prep" -> "food_on"
+                "cooking", "wrapped" -> "remove"
+                else -> null
+            }
+            else -> null
+        }
+    }
     fun dish(events: List<PlanEvent>, dishId: String?, sessionStart: Long, end: Long): DishPhase {
         val scoped = events.filter { (it.dishId == null || it.dishId == dishId) && it.action in phaseActions && it.at <= end }.sortedWith(compareBy<PlanEvent> { it.at }.thenBy { it.id })
         var phase = "prep"; var start = minOf(sessionStart, scoped.firstOrNull()?.at ?: sessionStart)
@@ -31,16 +56,7 @@ object CookPhases {
         (dishIds.map { it as String? }.ifEmpty { listOf(null) }).forEach { dish ->
             var phase = "prep"
             events.filter { (it.dishId == null || it.dishId == dish) && it.action in phaseActions }.sortedWith(compareBy<PlanEvent> { it.at }.thenBy { it.id }).forEach { e ->
-                val valid = when (e.action) {
-                    "food_on" -> phase in setOf("prep", "removed", "resting", "holding")
-                    "wrap" -> phase in setOf("cooking", "wrapped")
-                    "remove" -> phase in setOf("cooking", "wrapped")
-                    "rest_start" -> phase in setOf("cooking", "wrapped", "removed")
-                    "hold_start" -> phase in setOf("removed", "resting")
-                    "dish_done" -> phase in setOf("removed", "resting", "holding")
-                    else -> true
-                }
-                require(valid) { "${PlaybookCodec.actions[e.action] ?: e.action} is out of order for this dish. Check its actual time and earlier actions." }
+                require(isAllowed(phase, e.action)) { "${PlaybookCodec.actions[e.action] ?: e.action} is out of order for this dish. Check its actual time and earlier actions." }
                 phase = next(e.action)
             }
         }
