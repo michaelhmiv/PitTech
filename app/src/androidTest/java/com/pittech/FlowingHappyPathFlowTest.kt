@@ -117,12 +117,15 @@ import java.util.UUID
             waitFor("public-star")
             compose.onNodeWithTag("public-star").performScrollTo().performClick()
             compose.waitUntil(10000) { publicationAPI.writes.any { it == ("POST" to "/v1/recipes/$id/like") } }
-            compose.onNodeWithText("Your star is saved.").performScrollTo().assertIsDisplayed()
+            compose.waitUntil(15000) { compose.onAllNodesWithText("Your star is saved.", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Your star is saved.", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
 
             // Fork → tweak-lite: rub, wrap and target are the decisions.
             compose.onNodeWithTag("public-fork").performScrollTo().performClick()
             waitFor("fork-save")
             compose.onNodeWithTag("fork-rub-0").performScrollTo().performTextReplacement("House rub")
+            closeFocusedSoftKeyboard()
+            waitForSoftKeyboardHidden(compose.activity)
             compose.onNodeWithTag("fork-wrap-0-foil").performScrollTo().performClick()
             // The sheet's later fields compose after its first ones;
             // fork-target-0 was not yet in the tree when this ran on
@@ -138,6 +141,7 @@ import java.util.UUID
             // finish between compositions and leave the sheet open
             // even though the save had landed.)
             closeFocusedSoftKeyboard()
+            waitForSoftKeyboardHidden(compose.activity)
             compose.waitForIdle()
             compose.onNodeWithTag("fork-save").performScrollTo().performClick()
             compose.waitUntil(15000) { manager.state.value.savedDetailId == id || compose.onAllNodesWithTag("fork-error").fetchSemanticsNodes().isNotEmpty() }
