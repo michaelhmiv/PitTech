@@ -10,11 +10,12 @@ struct MealDishCard: View {
     @State private var showingVerdict = false
     @State private var lastRecorded: String?
     @State private var recordError: String?
+    @State private var blockedAction: String?
     /// PL-01 (issue #172): a phase action records in one tap — Wrap
     /// included — instead of opening a composer that records nothing until
     /// a second Save. A note or photo can be added to the entry afterwards.
     private func recordDirect(_ action: String) {
-        do { _ = try store.recordDishAction(cookId: cookId, dishId: dish.id, action: action); lastRecorded = action; recordError = nil }
+        do { _ = try store.recordDishAction(cookId: cookId, dishId: dish.id, action: action); lastRecorded = action; recordError = nil; blockedAction = nil }
         catch { recordError = error.localizedDescription }
     }
     private var phase: NativeDishPhase? { store.timingMode(cookId) == "explicit_phases" ? store.phases(cookId, now: now).first { $0.id == dish.id } : nil }
@@ -72,6 +73,40 @@ struct MealDishCard: View {
                 Button("Results & cook again") { showingVerdict = true }.accessibilityIdentifier("dish-verdict-" + dish.id)
                 MealActionRow { Button("Note") { onLog("general", nil) }; Button("Temp") { onLog("temperature", nil) }; Button("Photo") { onLog("photo", nil) } }.buttonStyle(.bordered)
                 MealRemindersLink(cookId: cookId, dishId: dish.id)
+                if store.library.cooks.contains(where: { $0.id == cookId && $0.isActive }), phase?.phase != "done" {
+                    let currentPhase = phase?.phase ?? "unknown"
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(CookPhaseEngine.allMilestones, id: \.self) { action in
+                                let allowed = CookPhaseEngine.isAllowed(phase: currentPhase, action: action)
+                                Button(CookStore.actionLabel(action)) {
+                                    if allowed { recordDirect(action) }
+                                    else { blockedAction = action; recordError = nil }
+                                }
+                                .buttonStyle(.bordered)
+                                .foregroundStyle(allowed ? PitTechStyle.ink : PitTechStyle.inkMuted)
+                                .accessibilityIdentifier("food-action-\(action)-\(dish.id)")
+                            }
+                        }
+                    }
+                    if let pending = blockedAction {
+                        let prereq = CookPhaseEngine.prerequisiteAction(phase: currentPhase, action: pending)
+                        HStack(spacing: 8) {
+                            Text(prereq.map { "\(CookStore.actionLabel(pending)) needs \(CookStore.actionLabel($0)) first." } ?? "\(CookStore.actionLabel(pending)) isn't available while \(CookPhaseEngine.label(currentPhase).lowercased()).")
+                                .font(.caption)
+                                .foregroundStyle(PitTechStyle.ink)
+                            Spacer(minLength: 4)
+                            if let prereq {
+                                Button("Record \(CookStore.actionLabel(prereq)) first") { recordDirect(prereq) }
+                                    .font(.caption.bold())
+                                    .accessibilityIdentifier("food-action-prereq-record-\(dish.id)")
+                            }
+                        }
+                        .padding(10)
+                        .background(PitTechStyle.surfaceRaised, in: RoundedRectangle(cornerRadius: 10))
+                        .accessibilityIdentifier("food-action-prerequisite-\(dish.id)")
+                    }
+                }
                 if let lastRecorded {
                     HStack(spacing: 12) {
                         Text("\(CookStore.actionLabel(lastRecorded)) recorded").font(.caption)
@@ -89,7 +124,6 @@ struct MealDishCard: View {
                             Text("\(ingredient["name"]?.stringValue ?? "") · \(ingredient["amountText"]?.stringValue ?? ingredient["amountValue"]?.numberValue.map { String($0) } ?? "") \(ingredient["amountUnit"]?.stringValue ?? "")").font(.caption)
                         }
                     }
-                    if store.library.cooks.contains(where: { $0.id == cookId && $0.isActive }) { ForEach(["food_on", "spritz", "wrap", "remove", "rest_start", "hold_start", "dish_done"], id: \.self) { action in Button(CookStore.actionLabel(action)) { recordDirect(action) } } }
                 }
             }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(PitTechStyle.surface, in: RoundedRectangle(cornerRadius: 16)).overlay(RoundedRectangle(cornerRadius: 16).stroke(PitTechStyle.ruling, lineWidth: 1))

@@ -135,6 +135,7 @@ internal fun FoodGrillLayout(data: CookDetailData, selectedFood: String?, displa
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun FoodActions(dish: DishEntity, phase: String, active: Boolean,
     onLog: (String, String, String?) -> Unit, onRecordAction: (DishEntity, String) -> Unit, onEdit: (DishEntity) -> Unit, onIngredients: (DishEntity) -> Unit, onProbe: (String) -> Unit, hasProbes: Boolean) {
+    var blockedAction by remember(dish.id, phase) { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("general" to "Note", "photo" to "Photo", "temperature" to "Temp").forEach { (category, label) ->
@@ -142,24 +143,61 @@ internal fun FoodGrillLayout(data: CookDetailData, selectedFood: String?, displa
                     contentPadding = PaddingValues(8.dp)) { Text(label) }
             }
         }
-        if (active) {
-            val actions = when (phase) {
-                "unknown" -> listOf("food_on", "spritz", "wrap", "remove", "rest_start", "hold_start", "dish_done")
-                "cooking", "wrapped" -> listOf("spritz", "wrap", "remove", "rest_start")
-                "removed" -> listOf("rest_start", "hold_start", "dish_done", "food_on")
-                "resting" -> listOf("hold_start", "dish_done", "food_on")
-                "holding" -> listOf("dish_done", "food_on")
-                "done" -> emptyList()
-                else -> listOf("food_on")
-            }
+        if (active && phase != "done") {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                actions.forEach { action ->
-                    // PL-01 (issue #172): a phase action records in one tap —
-                    // Wrap included. It no longer merely opens a composer
-                    // that records nothing until a second Save; a note or
-                    // photo can be added to the recorded entry afterwards.
-                    TextButton(onClick = { onRecordAction(dish, action) }, modifier = Modifier.testTag("food-action-" + action + "-" + dish.id)) {
+                CookPhases.allMilestones.forEach { action ->
+                    val allowed = CookPhases.isAllowed(phase, action)
+                    // PL-01 (issue #172) & #293: applicable milestones record in one tap;
+                    // not-yet-applicable milestones stay visible and explain the prerequisite
+                    // in place instead of vanishing or failing silently.
+                    TextButton(
+                        onClick = {
+                            if (allowed) {
+                                blockedAction = null
+                                onRecordAction(dish, action)
+                            } else {
+                                blockedAction = action
+                            }
+                        },
+                        colors = if (allowed) ButtonDefaults.textButtonColors() else ButtonDefaults.textButtonColors(contentColor = pitTechTokens().inkMuted),
+                        modifier = Modifier.testTag("food-action-" + action + "-" + dish.id),
+                    ) {
                         Text(PlaybookCodec.actions[action] ?: action)
+                    }
+                }
+            }
+            blockedAction?.let { pending ->
+                val prereq = CookPhases.prerequisiteAction(phase, pending)
+                val pendingLabel = PlaybookCodec.actions[pending] ?: pending
+                val prereqLabel = prereq?.let { PlaybookCodec.actions[it] ?: it }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = pitTechTokens().surfaceRaised,
+                    modifier = Modifier.fillMaxWidth().testTag("food-action-prerequisite-" + dish.id),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            if (prereqLabel != null) "$pendingLabel needs $prereqLabel first."
+                            else "$pendingLabel isn't available while ${CookPhases.label(phase).lowercase()}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = pitTechTokens().ink,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (prereq != null && prereqLabel != null) {
+                            TextButton(
+                                onClick = {
+                                    blockedAction = null
+                                    onRecordAction(dish, prereq)
+                                },
+                                modifier = Modifier.testTag("food-action-prereq-record-" + dish.id),
+                            ) {
+                                Text("Record $prereqLabel first")
+                            }
+                        }
                     }
                 }
             }
